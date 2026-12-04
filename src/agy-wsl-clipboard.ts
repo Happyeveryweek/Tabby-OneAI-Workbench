@@ -1,9 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { promisify } from 'node:util';
-import type { Platform } from './host';
 import type { Project } from './commands';
 import { runtimeProject } from './commands';
 
@@ -11,46 +7,33 @@ const exec = promisify(execFile);
 const wsl = 'wsl.exe';
 const probeOptions = { timeout: 12000, windowsHide: true };
 
-const clipRoot = join(tmpdir(), 'tabby-oneai-clipboard');
-const clipPngPath = join(clipRoot, 'latest.png');
-const clipPngTmpPath = join(clipRoot, 'latest.png.tmp');
-const clipStatePath = join(clipRoot, 'state.txt');
-
-export interface AgyWslClipboardBridge {
-    binDir: string;
-    wslClipDir: string;
-}
-
-const preparedByDistro = new Map<string, Promise<AgyWslClipboardBridge>>();
+const preparedByDistro = new Map<string, Promise<string>>();
 
 const wlPasteShim = `#!/bin/sh
 set -eu
-CLIP_DIR="\${TABBY_ONEAI_CLIP_DIR:-}"
-[ -n "$CLIP_DIR" ] || exit 1
-PNG="$CLIP_DIR/latest.png"
-STATE="$CLIP_DIR/state.txt"
-
-refresh_from_windows() {
+read_windows_image() {
     PS="/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
     [ -x "$PS" ] || return 1
-    if "$PS" -NoProfile -NonInteractive -STA -Command 'Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $img = [System.Windows.Forms.Clipboard]::GetImage(); if ($img) { $d = Join-Path $env:TEMP "tabby-oneai-clipboard"; New-Item -ItemType Directory -Force -Path $d | Out-Null; $tmp = Join-Path $d "latest.png.tmp"; $out = Join-Path $d "latest.png"; $img.Save($tmp, [System.Drawing.Imaging.ImageFormat]::Png); $img.Dispose(); Move-Item -LiteralPath $tmp -Destination $out -Force; exit 0 }; exit 1' >/dev/null 2>&1; then
-        printf '1\\n' > "$STATE" 2>/dev/null || true
-        return 0
-    fi
-    printf '0\\n' > "$STATE" 2>/dev/null || true
-    return 1
-}
-
-ensure_fresh() {
-    now=$(date +%s)
-    mtime=$(stat -c %Y "$STATE" 2>/dev/null || echo 0)
-    age=$((now - mtime))
-    if [ "$age" -ge 0 ] && [ "$age" -le 2 ]; then
-        has=$(tr -d '\\r\\n' < "$STATE" 2>/dev/null || echo 0)
-        [ "$has" = "1" ] && [ -s "$PNG" ] && return 0
-        return 1
-    fi
-    refresh_from_windows && [ -s "$PNG" ]
+    "$PS" -NoProfile -NonInteractive -STA -Command '& {
+        param([string]$mode)
+        $ErrorActionPreference = "Stop"
+        Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+        if ($mode -eq "list") {
+            if ([System.Windows.Forms.Clipboard]::ContainsImage()) { exit 0 }
+            exit 1
+        }
+        $img = [System.Windows.Forms.Clipboard]::GetImage()
+        if (!$img) { exit 1 }
+        $stream = [IO.MemoryStream]::new()
+        try {
+            $img.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
+            $stream.Position = 0
+            $stream.CopyTo([Console]::OpenStandardOutput())
+        } finally {
+            $stream.Dispose()
+            $img.Dispose()
+        }
+    }' "$1" 2>/dev/null
 }
 
 LIST=0
@@ -67,15 +50,14 @@ while [ "$#" -gt 0 ]; do
 done
 
 if [ "$LIST" = "1" ]; then
-    ensure_fresh || exit 1
+    read_windows_image list || exit 1
     printf 'image/png\\n'
     exit 0
 fi
 
 case "$MIME" in
     ""|image/png|image/*)
-        ensure_fresh || exit 1
-        cat "$PNG"
+        read_windows_image png
         exit 0
         ;;
     *)
@@ -125,47 +107,13 @@ fi
 exit 1
 `;
 
-function readWindowsClipboardImagePng(platform?: Platform): Buffer | undefined {
-    try {
-        const hostPlatform = platform as { electron?: { clipboard?: { readImage?: () => { isEmpty(): boolean; toPNG(): Buffer } } } } | undefined;
-        let clipboard = hostPlatform?.electron?.clipboard;
-        if (!clipboard) {
-            try { clipboard = (require('electron') as { clipboard?: typeof clipboard })?.clipboard; } catch {}
-        }
-        const image = clipboard?.readImage?.();
-        if (!image || image.isEmpty()) return undefined;
-        const png = image.toPNG();
-        return png && png.length > 0 ? png : undefined;
-    } catch {
-        return undefined;
-    }
-}
-
-export function syncAgyClipboardSnapshot(platform?: Platform): boolean {
-    try {
-        mkdirSync(clipRoot, { recursive: true });
-        const png = readWindowsClipboardImagePng(platform);
-        if (png) {
-            writeFileSync(clipPngTmpPath, png);
-            renameSync(clipPngTmpPath, clipPngPath);
-            writeFileSync(clipStatePath, '1\n', 'utf8');
-            return true;
-        }
-        writeFileSync(clipStatePath, '0\n', 'utf8');
-        return false;
-    } catch {
-        return false;
-    }
-}
-
-export function prepareAgyWslClipboard(project: Project): Promise<AgyWslClipboardBridge | undefined> {
+export function prepareAgyWslClipboard(project: Project): Promise<string | undefined> {
     const distro = project.distro;
     if (!distro) return Promise.resolve(undefined);
     const key = distro.toLowerCase();
     const cached = preparedByDistro.get(key);
     if (cached) return cached;
-    const task = (async (): Promise<AgyWslClipboardBridge> => {
-        mkdirSync(clipRoot, { recursive: true });
+    const task = (async (): Promise<string> => {
         const wlB64 = Buffer.from(wlPasteShim, 'utf8').toString('base64');
         const xcB64 = Buffer.from(xclipShim, 'utf8').toString('base64');
         const script = [
@@ -175,21 +123,19 @@ export function prepareAgyWslClipboard(project: Project): Promise<AgyWslClipboar
             'printf "%s" "$1" | base64 -d > "$bin_dir/wl-paste"',
             'printf "%s" "$2" | base64 -d > "$bin_dir/xclip"',
             'chmod 755 "$bin_dir/wl-paste" "$bin_dir/xclip"',
-            'clip_dir=$(wslpath -a -u "$3")',
-            'printf "%s\\n%s\\n" "$bin_dir" "$clip_dir"',
+            'printf "%s\\n" "$bin_dir"',
         ].join('; ');
         const runtime = runtimeProject(distro);
         const { stdout } = await exec(
             wsl,
-            ['--distribution', runtime.distro!, '--cd', runtime.directory, '--exec', 'bash', '-lc', script, '--', wlB64, xcB64, clipRoot],
+            ['--distribution', runtime.distro!, '--cd', runtime.directory, '--exec', 'bash', '-lc', script, '--', wlB64, xcB64],
             probeOptions,
         );
-        const lines = stdout.trimEnd().split(/\r?\n/).slice(-2);
-        const [binDir, wslClipDir] = lines;
-        if (!binDir?.startsWith('/') || !wslClipDir?.startsWith('/')) {
+        const binDir = stdout.trimEnd().split(/\r?\n/).pop();
+        if (!binDir?.startsWith('/')) {
             throw new Error('Failed to resolve WSL clipboard shim paths');
         }
-        return { binDir, wslClipDir };
+        return binDir;
     })().catch(error => {
         preparedByDistro.delete(key);
         throw error;

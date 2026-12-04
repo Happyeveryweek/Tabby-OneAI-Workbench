@@ -783,7 +783,7 @@ interface RemovedProjectGroup {
             <p *ngIf="error" class="error" role="alert">{{ error }}</p>
         </dialog>
         <dialog #confirmCloseDialog class="confirm-close" [attr.aria-label]="i18n.text('确认关闭', 'Confirm Close')"
-            (cancel)="onConfirmCloseCancel($event)" (close)="finishConfirmClose(false)" (click)="dismissConfirmCloseBackdrop($event)">
+            (cancel)="onConfirmCloseCancel($event)" (close)="onConfirmClose()" (click)="dismissConfirmCloseBackdrop($event)">
             <header>
                 <div class="header-left">
                     <span class="header-icon confirm-warn" aria-hidden="true"><i class="fas fa-exclamation-triangle"></i></span>
@@ -895,6 +895,7 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
     private langSubscription?: Subscription;
     private checkingDistro?: string;
     confirmCloseItems: { id: string; title: string; cliName: string; cliIcon: string; projectLabel: string; status: string; statusLabel: string }[] = [];
+    private confirmWholeWindow = false;
     private confirmCloseResolve?: (allow: boolean) => void;
 
     constructor(
@@ -984,7 +985,7 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
     }
 
     ngOnInit(): void {
-        this.workspace.registerCloseConfirm(tasks => this.promptCloseConfirm(tasks));
+        this.workspace.registerCloseConfirm((tasks, wholeWindow) => this.promptCloseConfirm(tasks, wholeWindow));
         this.langSubscription = this.i18n.changed$.subscribe(() => {
             this.rebuildStaticLabels();
             this.rebuildRemovedView();
@@ -1047,7 +1048,7 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
 
     ngOnDestroy(): void {
         this.workspace.registerCloseConfirm(undefined);
-        this.finishConfirmClose(true);
+        this.finishConfirmClose(false);
         this.stopHotkeyRecording();
         if (this.searchStartTimer) clearTimeout(this.searchStartTimer);
         this.subscription?.unsubscribe();
@@ -1055,45 +1056,44 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
     }
 
     get confirmCloseMessage(): string {
-        const count = this.confirmCloseItems.length;
-        if (count <= 1) {
+        if (this.confirmWholeWindow) {
             return this.i18n.text(
-                '当前有会话正在运行或等待处理，直接关闭窗口将会中断该任务。确定要关闭吗？',
-                'A session is currently running or waiting for action. Closing now will interrupt it. Close anyway?',
+                '关闭此窗口会关闭其中所有标签并中断仍在运行的任务。确定要关闭吗？',
+                'Closing this window will close all its tabs and interrupt any running tasks. Close anyway?',
             );
         }
         return this.i18n.text(
-            `当前有 ${count} 个会话正在运行或等待处理，直接关闭窗口将会中断这些任务。确定要关闭吗？`,
-            `${count} sessions are currently running or waiting for action. Closing now will interrupt them. Close anyway?`,
+            '关闭此标签或窗格会中断下列会话。确定要关闭吗？',
+            'Closing this tab or pane will interrupt the sessions listed below. Close anyway?',
         );
     }
 
-    private promptCloseConfirm(tasks: Task[]): Promise<boolean> {
+    private promptCloseConfirm(tasks: Task[], wholeWindow: boolean): Promise<boolean> {
         const dialog = this.confirmCloseDialog?.nativeElement;
-        if (!dialog || !dialog.isConnected) return Promise.resolve(true);
-        if (this.confirmCloseResolve) this.finishConfirmClose(false);
+        if (!dialog?.isConnected || this.confirmCloseResolve) return Promise.resolve(false);
         return new Promise<boolean>(resolve => {
             this.zone.run(() => {
                 this.confirmCloseResolve = resolve;
-                this.confirmCloseItems = tasks.map(task => {
-                    const brand = cliBrand(task.executable);
-                    const proj = this.workspace.projectFor(task);
-                    return {
-                        id: task.id,
-                        title: task.name,
-                        cliName: brand?.name ?? task.executable,
-                        cliIcon: brand?.source ?? '',
-                        projectLabel: proj ? `${proj.name} · ${proj.distro ? `WSL · ${proj.distro}` : 'PS7'}` : '',
-                        status: statusDisplay(task),
-                        statusLabel: taskStatusLabel(task),
-                    };
-                });
-                this.cdr.detectChanges();
+                this.confirmWholeWindow = wholeWindow;
                 try {
+                    this.confirmCloseItems = tasks.map(task => {
+                        const brand = cliBrand(task.executable);
+                        const proj = this.workspace.projectFor(task);
+                        return {
+                            id: task.id,
+                            title: task.name,
+                            cliName: brand?.name ?? task.executable,
+                            cliIcon: brand?.source ?? '',
+                            projectLabel: proj ? `${proj.name} · ${proj.distro ? `WSL · ${proj.distro}` : 'PS7'}` : '',
+                            status: statusDisplay(task),
+                            statusLabel: taskStatusLabel(task),
+                        };
+                    });
+                    this.cdr.detectChanges();
                     if (!dialog.open) dialog.showModal();
                     dialog.querySelector<HTMLButtonElement>('.confirm-keep')?.focus();
                 } catch {
-                    this.finishConfirmClose(true);
+                    this.finishConfirmClose(false);
                 }
             });
         });
@@ -1102,6 +1102,10 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
     onConfirmCloseCancel(event: Event): void {
         event.preventDefault();
         this.finishConfirmClose(false);
+    }
+
+    onConfirmClose(): void {
+        if (!this.confirmCloseDialog.nativeElement.open) this.finishConfirmClose(false);
     }
 
     dismissConfirmCloseBackdrop(event: MouseEvent): void {
@@ -1396,7 +1400,6 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
     async loadProjectSearch(targetLoadId?: number, forceRefresh = false): Promise<void> {
         const project = this.searchProject;
         if (!project) return;
-        if (forceRefresh) this.workspace.clearHistoryCache(project.distro);
         const loadId = targetLoadId ?? ++this.searchLoadId;
         this.searchLoading = true;
         this.error = '';
@@ -1406,7 +1409,7 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
             const timeout = new Promise<never>((_, reject) => {
                 timer = setTimeout(() => reject(new Error('timeout')), 15000);
             });
-            const rawEntries = await Promise.race([this.workspace.projectSessions(project, 200), timeout])
+            const rawEntries = await Promise.race([this.workspace.projectSessions(project, 200, forceRefresh), timeout])
                 .finally(() => { if (timer) clearTimeout(timer); });
             if (loadId !== this.searchLoadId) return;
             const entries = rawEntries.filter(entry => !this.workspace.isHistoryRemoved(entry));

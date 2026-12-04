@@ -451,7 +451,7 @@ interface FloatingTooltip {
                                 <span class="heatmap-month">{{ week.month }}</span>
                                 <ng-container *ngFor="let day of week.days; trackBy: byDate">
                                     <span *ngIf="day.visible; else blankDay" class="heat-cell" [attr.data-level]="day.level"
-                                        (mousemove)="showDayTip($event, day)" (mouseleave)="hideTip()"></span>
+                                        (mouseenter)="showDayTip($event, day)" (mouseleave)="hideTip()"></span>
                                     <ng-template #blankDay><span></span></ng-template>
                                 </ng-container>
                             </div>
@@ -460,7 +460,7 @@ interface FloatingTooltip {
                     <ng-template #barView>
                         <div class="bar-chart" [style.grid-template-columns]="'repeat(' + data.daySeries.length + ', minmax(0, 1fr))'">
                             <div *ngFor="let bar of data.daySeries; trackBy: byDate" class="bar-col"
-                                (mousemove)="showDayTip($event, bar)" (mouseleave)="hideTip()">
+                                (mouseenter)="showDayTip($event, bar)" (mouseleave)="hideTip()">
                                 <span class="bar-val">{{ data.daySeries.length <= 10 && bar.tokens ? compact.format(bar.tokens) : '' }}</span>
                                 <div class="bar-track"><div class="bar-fill" [style.height.%]="bar.percent"></div></div>
                                 <span class="bar-label">{{ bar.showLabel ? bar.label : '' }}</span>
@@ -478,7 +478,7 @@ interface FloatingTooltip {
                                 <span class="filter-badge neutral">{{ i18n.text('共 ' + data.models.length + ' 个模型', data.models.length + ' models') }}</span>
                                 <span *ngFor="let item of data.models; trackBy: byModel" class="model-brief-chip" [class.active]="model === item.model"
                                     (click)="toggleModel(item.model)"
-                                    (mousemove)="showModelTip($event, item, data.totals.tokens)" (mouseleave)="hideTip()">
+                                    (mouseenter)="showModelTip($event, item, data.totals.tokens)" (mouseleave)="hideTip()">
                                     <span class="model-dot" [style.background]="item.color"></span>
                                     <b>{{ item.model }}</b>
                                     <span>{{ compact.format(item.tokens) }}</span>
@@ -497,30 +497,30 @@ interface FloatingTooltip {
                     <ng-container *ngIf="data.models.length && data.totals.tokens > 0; else emptyModels">
                         <div class="stacked-bar">
                             <div class="stacked-seg seg-input" [style.width.%]="(data.totals.input / data.totals.tokens) * 100"
-                                (mousemove)="showSegmentTip($event, 'input', i18n.text('输入 (Input Tokens)', 'Input Tokens'), 'var(--accent)', data.totals.input, data.totals.tokens, data.models)"
+                                (mouseenter)="showSegmentTip($event, 'input', i18n.text('输入 (Input Tokens)', 'Input Tokens'), 'var(--accent)', data.totals.input, data.totals.tokens, data.models)"
                                 (mouseleave)="hideTip()"></div>
                             <div class="stacked-seg seg-cached" [style.width.%]="(data.totals.cached / data.totals.tokens) * 100"
-                                (mousemove)="showSegmentTip($event, 'cached', i18n.text('缓存读取 (Cached Read)', 'Cached Read'), 'var(--palette-success,#34d399)', data.totals.cached, data.totals.tokens, data.models)"
+                                (mouseenter)="showSegmentTip($event, 'cached', i18n.text('缓存读取 (Cached Read)', 'Cached Read'), 'var(--palette-success,#34d399)', data.totals.cached, data.totals.tokens, data.models)"
                                 (mouseleave)="hideTip()"></div>
                             <div class="stacked-seg seg-output" [style.width.%]="(data.totals.output / data.totals.tokens) * 100"
-                                (mousemove)="showSegmentTip($event, 'output', i18n.text('输出 (Output Tokens)', 'Output Tokens'), 'var(--palette-violet,#a78bfa)', data.totals.output, data.totals.tokens, data.models)"
+                                (mouseenter)="showSegmentTip($event, 'output', i18n.text('输出 (Output Tokens)', 'Output Tokens'), 'var(--palette-violet,#a78bfa)', data.totals.output, data.totals.tokens, data.models)"
                                 (mouseleave)="hideTip()"></div>
                         </div>
                         <div class="comp-legend">
                             <span class="comp-item"
-                                (mousemove)="showSegmentTip($event, 'input', i18n.text('输入 (Input Tokens)', 'Input Tokens'), 'var(--accent)', data.totals.input, data.totals.tokens, data.models)"
+                                (mouseenter)="showSegmentTip($event, 'input', i18n.text('输入 (Input Tokens)', 'Input Tokens'), 'var(--accent)', data.totals.input, data.totals.tokens, data.models)"
                                 (mouseleave)="hideTip()">
                                 <span class="comp-dot seg-input"></span>{{ i18n.text('输入', 'Input') }} <strong>{{ compact.format(data.totals.input) }}</strong>
                                 <span class="quiet">({{ (data.totals.input / data.totals.tokens) * 100 | number:'1.1-1' }}%)</span>
                             </span>
                             <span class="comp-item"
-                                (mousemove)="showSegmentTip($event, 'cached', i18n.text('缓存读取 (Cached Read)', 'Cached Read'), 'var(--palette-success,#34d399)', data.totals.cached, data.totals.tokens, data.models)"
+                                (mouseenter)="showSegmentTip($event, 'cached', i18n.text('缓存读取 (Cached Read)', 'Cached Read'), 'var(--palette-success,#34d399)', data.totals.cached, data.totals.tokens, data.models)"
                                 (mouseleave)="hideTip()">
                                 <span class="comp-dot seg-cached"></span>{{ i18n.text('缓存读取', 'Cached') }} <strong>{{ compact.format(data.totals.cached) }}</strong>
                                 <span class="quiet">({{ (data.totals.cached / data.totals.tokens) * 100 | number:'1.1-1' }}%)</span>
                             </span>
                             <span class="comp-item"
-                                (mousemove)="showSegmentTip($event, 'output', i18n.text('输出 (Output Tokens)', 'Output Tokens'), 'var(--palette-violet,#a78bfa)', data.totals.output, data.totals.tokens, data.models)"
+                                (mouseenter)="showSegmentTip($event, 'output', i18n.text('输出 (Output Tokens)', 'Output Tokens'), 'var(--palette-violet,#a78bfa)', data.totals.output, data.totals.tokens, data.models)"
                                 (mouseleave)="hideTip()">
                                 <span class="comp-dot seg-output"></span>{{ i18n.text('输出', 'Output') }} <strong>{{ compact.format(data.totals.output) }}</strong>
                                 <span class="quiet">({{ (data.totals.output / data.totals.tokens) * 100 | number:'1.1-1' }}%)</span>
@@ -533,7 +533,7 @@ interface FloatingTooltip {
                                 <tbody>
                                     <tr *ngFor="let row of data.models; trackBy: byModel" [class.active-row]="model === row.model"
                                         (click)="toggleModel(row.model)"
-                                        (mousemove)="showModelTip($event, row, data.totals.tokens)" (mouseleave)="hideTip()">
+                                        (mouseenter)="showModelTip($event, row, data.totals.tokens)" (mouseleave)="hideTip()">
                                         <td>
                                             <div style="display:flex;align-items:center;gap:6px">
                                                 <span class="model-dot" [style.background]="row.color"></span>

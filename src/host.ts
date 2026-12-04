@@ -20,6 +20,7 @@ export interface Tab {
     readonly profile?: LocalProfile;
     readonly session?: Session | null;
     readonly sessionChanged$?: Observable<Session | null>;
+    readonly effectivelyPinned?: boolean;
     readonly output$?: Observable<string>;
     readonly frontend?: { readonly title$: Observable<string>; readonly input$?: Observable<Buffer | string>; readonly xterm?: TerminalScreen };
     readonly frontendReady$?: Observable<void>;
@@ -66,6 +67,7 @@ interface App {
     getParentTab(tab: Tab): Tab | null;
     selectTab(tab: Tab | null): void;
     openNewTabRaw<T extends Tab>(params: { type: Type<T> }): T;
+    closeTab?(tab: Tab, checkCanClose?: boolean, ignorePinned?: boolean): Promise<void>;
     closeWindow?(): Promise<void>;
 }
 

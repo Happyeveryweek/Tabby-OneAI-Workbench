@@ -12,6 +12,7 @@ export interface CodexSession {
     id: string;
     cwd: string;
     title: string;
+    hasTitle?: boolean;
     updatedAt: number;
     file?: string;
     model?: string;
@@ -32,6 +33,7 @@ export interface Quota {
 
 export interface SessionDetails {
     updatedAt?: number;
+    title?: string;
     summary?: string;
     model?: string;
     effort?: string;
@@ -72,7 +74,22 @@ export interface UsageReport { rows: UsageRow[]; days: UsageDay[]; }
 export const sessionIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const string = (value: unknown): string => typeof value === 'string' ? value : '';
 const number = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
-export const clip = (value: unknown): string => string(value).replace(/\s+/g, ' ').trim().slice(0, 120);
+const ansiEscapePattern = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x9b[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g;
+const ansiEscapeTestPattern = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x9b[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/;
+const unprintableTitlePattern = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b\ufeff\ufffd\ue000-\uf8ff\u{f0000}-\u{ffffd}\u{100000}-\u{10fffd}]/gu;
+const unprintableTitleTestPattern = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b\ufeff\ufffd\ue000-\uf8ff\u{f0000}-\u{ffffd}\u{100000}-\u{10fffd}]/u;
+
+export function hasUnprintableTitleChars(value: unknown): boolean {
+    const text = string(value);
+    return Boolean(text) && (ansiEscapeTestPattern.test(text) || unprintableTitleTestPattern.test(text));
+}
+
+export const clip = (value: unknown): string => string(value)
+    .replace(ansiEscapePattern, ' ')
+    .replace(unprintableTitlePattern, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
 
 export function codexPrompt(value: unknown): string {
     let text = string(value).trim();
@@ -160,15 +177,30 @@ export async function findRollout(home: string, id: string): Promise<string | un
     }
 }
 
-async function titlesAt(home: string): Promise<Map<string, string>> {
-    const result = new Map<string, string>();
+const titleIndexCache = new Map<string, { mtimeMs: number; size: number; titles: Map<string, string> }>();
+
+export async function titlesAt(home: string): Promise<Map<string, string>> {
+    const file = join(home, 'session_index.jsonl');
     try {
-        for (const line of (await readFile(join(home, 'session_index.jsonl'), 'utf8')).split('\n')) {
+        const info = await stat(file);
+        const cached = titleIndexCache.get(file);
+        if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.titles;
+        const result = new Map<string, string>();
+        for (const line of (await readFile(file, 'utf8')).split('\n')) {
             const entry = json(line);
-            if (entry && sessionIdPattern.test(string(entry.id)) && clip(entry.thread_name)) result.set(entry.id, clip(entry.thread_name));
+            const title = entry ? clip(entry.thread_name) : '';
+            if (entry && sessionIdPattern.test(string(entry.id)) && title) result.set(entry.id.toLowerCase(), title);
         }
+        if (titleIndexCache.size >= 32) titleIndexCache.delete(titleIndexCache.keys().next().value!);
+        titleIndexCache.set(file, { mtimeMs: info.mtimeMs, size: info.size, titles: result });
+        return result;
     } catch { /* Older Codex has no title index. */ }
-    return result;
+    return new Map<string, string>();
+}
+
+export async function sessionTitleAt(home: string, id: string): Promise<string | undefined> {
+    if (!sessionIdPattern.test(id)) return undefined;
+    return (await titlesAt(home)).get(id.toLowerCase());
 }
 
 interface RolloutMetaCacheEntry {
@@ -180,6 +212,7 @@ const rolloutMetaCache = new Map<string, RolloutMetaCacheEntry>();
 
 export function clearLocalHistoryCache(): void {
     rolloutMetaCache.clear();
+    titleIndexCache.clear();
 }
 
 export async function localHistory(home: string, limit = 200, acceptsDirectory?: (cwd: string) => boolean): Promise<CodexSession[]> {
@@ -226,10 +259,11 @@ export async function localHistory(home: string, limit = 200, acceptsDirectory?:
                 metaEntry = { ...stored, mtimeMs: info.mtimeMs };
             }
             if (acceptsDirectory && !acceptsDirectory(metaEntry.cwd)) continue;
-            const title = titles.get(metaEntry.id) || metaEntry.firstPrompt || metaEntry.cwd.split(/[\\/]/).filter(Boolean).pop() || 'Codex 会话';
+            const indexedTitle = titles.get(metaEntry.id.toLowerCase());
+            const title = indexedTitle || metaEntry.firstPrompt || metaEntry.cwd.split(/[\\/]/).filter(Boolean).pop() || 'Codex 会话';
             const previous = sessions.get(metaEntry.id);
             if (!previous || previous.updatedAt < metaEntry.mtimeMs) {
-                sessions.set(metaEntry.id, { id: metaEntry.id, cwd: metaEntry.cwd, title, updatedAt: metaEntry.mtimeMs, file });
+                sessions.set(metaEntry.id, { id: metaEntry.id, cwd: metaEntry.cwd, title, hasTitle: Boolean(indexedTitle), updatedAt: metaEntry.mtimeMs, file });
             }
             if (acceptsDirectory && sessions.size >= limit) break;
         } catch { /* A rotation may remove a file during a refresh. */ }

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { join, posix, win32 } from 'node:path';
 import { defaultCodexHome, ensureCodexHome, localReadPath } from './commands';
-import { clearLocalHistoryCache, clip, codexPrompt, findRollout, localDetails, localHistory, localPrompts, localQuota, LocalUsage, quotaFrom, sessionIdPattern } from './codex-data';
+import { clearLocalHistoryCache, clip, codexPrompt, findRollout, localDetails, localHistory, localPrompts, localQuota, LocalUsage, quotaFrom, sessionIdPattern, sessionTitleAt } from './codex-data';
 import type { CodexSession, Quota, SessionDetails, SessionPrompt, UsageReport } from './codex-data';
 import type { CliSession } from './cli-history';
 import { codexRead } from './codex-rpc';
@@ -64,7 +64,16 @@ function asSession(value: any): CodexSession | undefined {
     if (!value || !sessionIdPattern.test(value.id) || typeof value.cwd !== 'string' || !value.cwd || value.ephemeral || value.parentThreadId) return;
     const updatedAt = Number(value.updatedAt ?? value.createdAt) * 1000;
     if (!Number.isFinite(updatedAt)) return;
-    return { id: value.id, cwd: value.cwd, title: clip(value.name) || clip(value.preview) || t('Codex 会话', 'Codex Session'), updatedAt, model: clip(value.model) || undefined, effort: clip(value.reasoningEffort) || undefined };
+    const named = clip(value.name);
+    return {
+        id: value.id,
+        cwd: value.cwd,
+        title: named || clip(value.preview) || t('Codex 会话', 'Codex Session'),
+        hasTitle: Boolean(named),
+        updatedAt,
+        model: clip(value.model) || undefined,
+        effort: clip(value.reasoningEffort) || undefined,
+    };
 }
 
 @Injectable()
@@ -154,7 +163,8 @@ export class CodexService {
         for (const session of native) {
             if (acceptsDirectory && !acceptsDirectory(session.cwd)) continue;
             const previous = sessions.get(session.id.toLowerCase());
-            sessions.set(session.id.toLowerCase(), { ...previous, ...session });
+            const title = session.hasTitle ? session.title : (previous?.hasTitle ? previous.title : session.title);
+            sessions.set(session.id.toLowerCase(), { ...previous, ...session, title, hasTitle: Boolean(session.hasTitle || previous?.hasTitle) });
         }
         return [...sessions.values()].map(session => ({ ...session, scope })).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);
     }
@@ -203,9 +213,14 @@ export class CodexService {
         const sessions = sessionId ? await this.recentSessions(scope) : [];
         const local = sessions.find(item => item.id === sessionId);
         const file = local?.file ?? (sessionId ? await findRollout(scope.home, sessionId) : undefined);
-        const detail = file ? await localDetails(file) : {};
+        const [detail, indexedTitle] = await Promise.all([
+            file ? localDetails(file) : Promise.resolve({} as SessionDetails),
+            sessionId ? sessionTitleAt(scope.home, sessionId) : Promise.resolve(undefined),
+        ]);
+        if (indexedTitle) detail.title = indexedTitle;
         if (sessionId && (!detail.summary || !detail.model)) {
             const native = await this.nativeDetails(scope, sessionId);
+            detail.title ??= native.title;
             detail.summary ??= native.summary;
             detail.model ??= native.model;
             detail.effort ??= native.effort;
@@ -292,8 +307,9 @@ export class CodexService {
         const thread = asSession(metadata?.thread);
         const turns = Array.isArray(history?.data) ? history.data : [];
         const user = turns.flatMap(turn => Array.isArray(turn.items) ? [...turn.items].reverse() : []).find(item => item.type === 'userMessage');
+        const title = clip(metadata?.thread?.name) || undefined;
         const summary = Array.isArray(user?.content) ? clip(user.content.filter((item: Reply) => item.type === 'text').map((item: Reply) => item.text).join(' ')) : '';
-        const value = { summary: summary || clip(metadata?.thread?.preview) || undefined, model: thread?.model, effort: thread?.effort };
+        const value = { title, summary: summary || clip(metadata?.thread?.preview) || undefined, model: thread?.model, effort: thread?.effort };
         this.serverSummary.set(key, { time: Date.now(), value });
         return value;
     }

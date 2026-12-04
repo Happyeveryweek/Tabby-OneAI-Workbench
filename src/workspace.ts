@@ -10,11 +10,11 @@ import type { Command, Project } from './commands';
 import { CodexService, codexTerminalTitle, codexTitleOption, defaultAccount, equalPath, isCodex, withinProject } from './codex';
 import type { CodexActivity, CodexScope, HistoryEntry } from './codex';
 import type { SessionDetails } from './codex-data';
-import { isAbortMessage, sessionIdPattern } from './codex-data';
+import { clip, hasUnprintableTitleChars, isAbortMessage, sessionIdPattern } from './codex-data';
 import { CliHistory } from './cli-history';
 import type { CliSession } from './cli-history';
 import { extractMeterSettingsArg, prepareAgyMeter, recoverAgyMeter, watchAgyMeterFile } from './agy-meter';
-import { prepareAgyWslClipboard, syncAgyClipboardSnapshot } from './agy-wsl-clipboard';
+import { prepareAgyWslClipboard } from './agy-wsl-clipboard';
 import type { AgyStatus } from './agy-status';
 import { CliDirectories, configurableCli, directoryVariables } from './cli-directories';
 import { WorkbenchI18n } from './i18n';
@@ -35,7 +35,7 @@ interface TaskRecord extends Command {
     projectId: string;
     name: string;
     directory?: string;
-    codex?: { accountId: string; sessionId?: string };
+    codex?: { accountId: string; sessionId?: string; title?: string };
     cliSession?: HistoryEntry['cli'];
     dataDirectory?: string;
     lastActiveAt?: number;
@@ -108,16 +108,28 @@ export function isCliSelfUpdateCommand(inputLine: string): boolean {
     return /^(?:\/(?:update|upgrade)|(?:codex|claude|agy|antigravity|opencode|pi|grok|kimi|copilot)\s+(?:update|upgrade|self-update))\s*$/i.test(trimmed);
 }
 
-export function isCliSelfUpdateOutput(text: string): boolean {
-    const plain = stripTerminalEscapes(text);
-    return /\b(?:Updating|Upgrading)\s+(?:Codex|Claude(?:\s+Code)?|Antigravity|agy|OpenCode|Pi(?:\s+Coding\s+Agent)?|Grok(?:\s+Build)?|Kimi(?:\s+Code)?|GitHub\s+Copilot|Copilot)\b/i.test(plain)
-        || /\b(?:Updating|Upgrading)\b[^\r\n]{0,80}\bvia\s+[`'"]?(?:sh|bash|curl|npm|pnpm|yarn|bun|brew|winget|pwsh|powershell|uv|pip)\b/i.test(plain)
-        || /\bhttps:\/\/chatgpt\.com\/codex\/install\.sh\b/i.test(plain)
-        || /\bCODEX_NON_INTERACTIVE=1\b/.test(plain)
-        || /\b(?:Update|Upgrade)\s+ran\s+successfully!\s*Please\s+restart\b/i.test(plain)
-        || /\bSuccessfully\s+(?:updated|upgraded)\s+(?:Codex|Claude(?:\s+Code)?|Antigravity|agy|OpenCode|Pi|Grok(?:\s+Build)?|Kimi(?:\s+Code)?|GitHub\s+Copilot|Copilot|to\s+v?\d)\b/i.test(plain)
-        || /\bPlease\s+restart\s+(?:Codex|Claude(?:\s+Code)?|Antigravity|agy|OpenCode|Pi|Grok(?:\s+Build)?|Kimi(?:\s+Code)?|GitHub\s+Copilot|Copilot)\b/i.test(plain)
-        || /\b(?:npm\s+(?:install|i|update)\s+-g|pnpm\s+add\s+-g|bun\s+add\s+-g|uv\s+tool\s+upgrade)\s+(?:@openai\/codex|@anthropic-ai\/claude-code|@mariozechner\/pi-coding-agent|opencode-ai|@github\/copilot|kimi-cli)\b/i.test(plain);
+export function isCliReauthCommand(inputLine: string): boolean {
+    const trimmed = inputLine.trim();
+    return /^\/(?:logout|login|auth|reauth|signin|signout)(?:\s|$)/i.test(trimmed);
+}
+
+export function isCliSessionSwitchCommand(inputLine: string): boolean {
+    const trimmed = inputLine.trim();
+    return /^\/(?:new|clear|resume|switch|conversation)(?:\s|$)/i.test(trimmed);
+}
+
+export function screenHasSelectedReauthCommand(screen?: TerminalScreen): boolean {
+    if (!screen?.buffer?.active) return false;
+    const buffer = screen.buffer.active;
+    const bottom = buffer.type === 'alternate' ? screen.rows - 1 : Math.min(screen.rows - 1, buffer.cursorY + 14);
+    for (let offset = 0; offset < Math.min(18, bottom + 1); offset++) {
+        const line = buffer.getLine(buffer.baseY + bottom - offset)?.translateToString(true).trim() ?? '';
+        if (!line) continue;
+        if (/^(?:[│┃▌]\s*)?[>›❯●*]\s*\/(?:logout|login|auth|reauth|signin|signout)(?:\s|$)/i.test(line)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 export function hasCliSelfUpdateFailure(text: string): boolean {
@@ -140,12 +152,58 @@ export function shouldMarkTaskUnreadOnOutput(
     blurredAt?: number,
     now = Date.now(),
 ): boolean {
+    return shouldMarkTaskUnread(task, selected, blurredAt, now) && hasVisibleTerminalText(output);
+}
+
+function shouldMarkTaskUnread(
+    task: Parameters<typeof shouldMarkTaskUnreadOnOutput>[0],
+    selected: unknown,
+    blurredAt: number | undefined,
+    now: number,
+): boolean {
     if (task.status !== 'running' || selected === task || task.unread) return false;
-    if (!hasVisibleTerminalText(output)) return false;
     if (task.activity !== undefined || (task.executable && isTrackedAiTask({ executable: task.executable, codex: task.codex, cliSession: task.cliSession }))) {
         return task.activity === 'working' || task.activity === 'waiting';
     }
     return blurredAt === undefined || now - blurredAt >= 800;
+}
+
+function snapshotScreen(screen: TerminalScreen): TerminalScreen {
+    const active = screen.buffer.active;
+    const lines = new Map<number, ReturnType<typeof active.getLine>>();
+    return {
+        rows: screen.rows,
+        onWriteParsed: listener => screen.onWriteParsed(listener),
+        buffer: { active: {
+            type: active.type,
+            baseY: active.baseY,
+            cursorY: active.cursorY,
+            getLine(index) {
+                if (!lines.has(index)) {
+                    const line = active.getLine(index);
+                    if (line) {
+                        const text = line.translateToString(true);
+                        lines.set(index, { translateToString: trim => trim ? text : line.translateToString(false) });
+                    } else {
+                        lines.set(index, undefined);
+                    }
+                }
+                return lines.get(index);
+            },
+        } },
+    };
+}
+
+function pendingOsc(chunk: string, prefix: string, maxLength: number): string {
+    const start = chunk.lastIndexOf(prefix);
+    if (start >= 0 && chunk.length - start < maxLength) {
+        const tail = chunk.slice(start);
+        if (!tail.includes('\x07') && !tail.includes('\x1b\\')) return tail;
+    }
+    for (let size = Math.min(prefix.length - 1, chunk.length); size > 0; size--) {
+        if (chunk.endsWith(prefix.slice(0, size))) return chunk.slice(-size);
+    }
+    return '';
 }
 
 export function hasScreenInterrupt(screen?: TerminalScreen): boolean {
@@ -175,14 +233,15 @@ export function hasScreenAuthPrompt(screen?: TerminalScreen): boolean {
     }
     if (!lines.length) return false;
     const joined = lines.join('\n');
-    if (/\?\s*for shortcuts\b|\b(?:accept-edits|acceptEdits|auto-edit)\s*·|\bAsk Codex to do anything\b|\bType @ to mention\b|\[Dashboard\]/i.test(joined)) {
+    if (/\?\s*for shortcuts\b|\b(?:accept-edits|acceptEdits|auto-edit|plan|default)\s*·|\bAsk Codex to do anything\b|\bType @ to mention\b|\[Dashboard\]|\bctrl\+p\s+commands\b|^(?:[│┃▌›>]\s*)?Ask anything(?:…|\.\.\.|,\s*\/\s*for commands)/im.test(joined)) {
         return false;
     }
     return /\bWaiting for (?:authentication|authorization|login|sign[- ]?in)\b/i.test(joined)
-        || /\b(?:Sign in|Log in|Login)\s+(?:with|to|using)\s+(?:Google|GitHub|ChatGPT|OpenAI|Anthropic|Claude|xAI|Grok|Kimi|your\s+account|browser)\b/i.test(joined)
+        || /\b(?:Sign in|Log in|Login)\s+(?:with|to|using)\s+(?:Google|Antigravity|GitHub|ChatGPT|OpenAI|Anthropic|Claude|xAI|Grok|Kimi|your\s+account|browser)\b/i.test(joined)
         || /\b(?:Select|Choose)\s+(?:a\s+)?(?:login|auth(?:entication)?|sign[- ]?in)\s+method\b/i.test(joined)
         || /\b(?:Authentication|Login|Sign[- ]?in)\s+required\b|\bNot\s+(?:logged|signed)\s+in\b|\bPlease\s+(?:log|sign)\s+in\b/i.test(joined)
         || /\b(?:Enter|Paste)\s+(?:the\s+)?(?:authorization|verification|one-time|device)\s+code\b/i.test(joined)
+        || /\b(?:Opening|Open\s+(?:this\s+)?(?:URL|link)\s+in|Complete\s+(?:sign[- ]?in|login|auth(?:entication)?)\s+in)\s+(?:your\s+)?browser\b/i.test(joined)
         || (/\bPress\s+Enter\s+to\s+(?:open|sign\s+in|log\s+in|authenticate)\b/i.test(joined) && /\b(?:auth|login|sign[- ]?in|oauth|browser|account)\b/i.test(joined))
         || (/\bhttps?:\/\/\S+(?:oauth|login|auth|device)\S*/i.test(joined) && /\b(?:code|browser|authenticate|authorize|sign\s+in|log\s+in)\b/i.test(joined));
 }
@@ -627,17 +686,20 @@ export class WorkspaceService implements OnDestroy {
 
     private readonly subscriptions = new Subscription();
     private focusSubscription?: Subscription;
-    private closeConfirm?: (tasks: Task[]) => Promise<boolean>;
-    private closePromptPromise?: Promise<boolean>;
-    private bypassClosePrompt = false;
+    private closeConfirm?: (tasks: Task[], wholeWindow: boolean) => Promise<boolean>;
+    private closePrompt?: { target: Tab | App; panes: readonly Tab[]; result: Promise<boolean> };
+    private closingWindow = false;
+    private readonly closingTabs = new Set<Tab>();
+    private nextDetailTask = 0;
     private startingTask?: Task;
     private readonly bindings = new Map<string, { pane: Tab; events: Subscription }>();
     private readonly blurredAt = new Map<string, number>();
     private readonly turnArmed = new Set<string>();
     private readonly newSessionExcludedKeys = new Map<string, Set<string>>();
     private readonly agyLiveSessionIds = new Map<string, string>();
+    private readonly agyReauthSessions = new Map<string, { sessionId: string; sawAuthPrompt: boolean; triggeredAt: number; settleTimer?: ReturnType<typeof setTimeout> }>();
     private readonly authWaitingTasks = new Set<string>();
-    private readonly authRetriedTasks = new Set<string>();
+    private readonly authRetriedAt = new Map<string, number>();
     private readonly restartingTasks = new Set<string>();
     private readonly updatingTasks = new Map<string, { startedAt: number; output: string; restarting?: boolean }>();
     private readonly titleIds = new Map<string, string>();
@@ -649,6 +711,8 @@ export class WorkspaceService implements OnDestroy {
     private readonly detailTime = new Map<string, number>();
     private readonly projectHistory = new Map<string, HistoryEntry[]>();
     private readonly allProjectHistory = new Map<string, HistoryEntry[]>();
+    private readonly pendingHistory = new Map<string, Map<number, Promise<HistoryEntry[]>>>();
+    private readonly historyScan = new Map<string, symbol>();
     private readonly historyLoads = new Map<string, symbol>();
     private readonly historyLimits = new Map<string, number>();
     private readonly historyHasMore = new Map<string, Set<string>>();
@@ -679,60 +743,131 @@ export class WorkspaceService implements OnDestroy {
         this.connectRestoredTasks();
         this.zone.runOutsideAngular(() => {
             const timer = setInterval(() => {
-                const running = this.tasks.filter(task => task.status === 'running');
-                const active = this.selected && this.selected.status === 'running'
-                    ? [this.selected, ...running]
-                    : running;
-                for (const task of [...new Set(active)].slice(0, 6)) {
-                    void this.updateDetails(task);
-                }
+                this.refreshRunningDetails();
             }, 4500);
             this.subscriptions.add(() => clearInterval(timer));
         });
-        const origCloseWindow = this.app.closeWindow?.bind(this.app);
+        const origCloseTab = this.app.closeTab;
+        if (origCloseTab) {
+            this.app.closeTab = async (tab, checkCanClose, ignorePinned) => {
+                if (this.closingWindow || this.closingTabs.has(tab)) return;
+                const panes = tab.getAllTabs?.() ?? [tab];
+                const active = this.activeRunningTasks(panes);
+                if (!checkCanClose || !active.length) return origCloseTab.call(this.app, tab, checkCanClose, ignorePinned);
+                if (!this.app.tabs.includes(tab) || (tab.effectivelyPinned && !ignorePinned)) return;
+                this.closingTabs.add(tab);
+                try {
+                    const approved = new Set(active.map(task => this.bindings.get(task.id)?.pane));
+                    if (!await this.confirmClosingTasks(tab, panes, active)) return;
+                    if (!this.samePanes(panes, tab.getAllTabs?.() ?? [tab])) return;
+                    for (const pane of panes) {
+                        if (!approved.has(pane) && pane.canClose && !await pane.canClose()) return;
+                    }
+                    if (this.samePanes(panes, tab.getAllTabs?.() ?? [tab])) {
+                        await this.withBoundedRecovery([tab], () => origCloseTab.call(this.app, tab, false, ignorePinned));
+                    }
+                } finally {
+                    this.closingTabs.delete(tab);
+                }
+            };
+            this.subscriptions.add(() => { this.app.closeTab = origCloseTab; });
+        }
+        const origCloseWindow = this.app.closeWindow;
         if (origCloseWindow) {
             this.app.closeWindow = async () => {
-                const active = this.activeRunningTasks();
-                if (active.length && !this.bypassClosePrompt) {
-                    const confirmed = await this.confirmClosingTasks(active);
-                    if (!confirmed) return;
-                }
-                this.bypassClosePrompt = true;
+                if (this.closingWindow || this.closingTabs.size) return;
+                const tabs = [...this.app.tabs];
+                const panes = tabs.flatMap(tab => tab.getAllTabs?.() ?? [tab]);
+                const active = this.activeRunningTasks(panes);
+                if (!active.length) return origCloseWindow.call(this.app);
+                this.closingWindow = true;
+                const matches = () => this.samePanes(tabs, this.app.tabs)
+                    && this.samePanes(panes, this.app.tabs.flatMap(tab => tab.getAllTabs?.() ?? [tab]));
+                const closeCheck = async () => matches();
+                const checks = tabs.map(tab => ({ tab, canClose: tab.canClose }));
                 try {
-                    await origCloseWindow();
+                    if (!await this.confirmClosingTasks(this.app, panes, active) || !matches()) return;
+                    for (const { tab } of checks) tab.canClose = closeCheck;
+                    await this.withBoundedRecovery(tabs, () => origCloseWindow.call(this.app));
                 } finally {
-                    this.bypassClosePrompt = false;
+                    for (const { tab, canClose } of checks) {
+                        if (tab.canClose === closeCheck) tab.canClose = canClose;
+                    }
+                    this.closingWindow = false;
                 }
             };
             this.subscriptions.add(() => { this.app.closeWindow = origCloseWindow; });
         }
-        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-            const onFocus = () => {
-                const current = this.selected;
-                if (current && current.status === 'running' && this.projectFor(current)?.distro && cliBrand(current.executable)?.executable === 'agy') {
-                    syncAgyClipboardSnapshot(this.platform);
-                }
-            };
-            window.addEventListener('focus', onFocus);
-            this.subscriptions.add(() => window.removeEventListener('focus', onFocus));
-        }
     }
 
-    registerCloseConfirm(handler?: (tasks: Task[]) => Promise<boolean>): void {
+    private refreshRunningDetails(): void {
+        const foreground = this.selected?.status === 'running' ? this.selected : undefined;
+        if (foreground) void this.updateDetails(foreground);
+        const background = this.tasks.filter(task => task.status === 'running' && task !== foreground);
+        const count = Math.min(background.length, foreground ? 5 : 6);
+        if (!count) return;
+        this.nextDetailTask %= background.length;
+        for (let i = 0; i < count; i++) {
+            void this.updateDetails(background[(this.nextDetailTask + i) % background.length]);
+        }
+        this.nextDetailTask = (this.nextDetailTask + count) % background.length;
+    }
+
+    registerCloseConfirm(handler?: (tasks: Task[], wholeWindow: boolean) => Promise<boolean>): void {
         this.closeConfirm = handler;
     }
 
-    activeRunningTasks(): Task[] {
-        return this.tasks.filter(task => this.bindings.has(task.id) && isTaskActiveExecution(task));
+    private activeRunningTasks(panes: readonly Tab[]): Task[] {
+        return this.tasks.filter(task => {
+            const pane = this.bindings.get(task.id)?.pane;
+            return pane && panes.includes(pane) && isTaskActiveExecution(task);
+        });
     }
 
-    private confirmClosingTasks(tasks: Task[]): Promise<boolean> {
-        if (!tasks.length || !this.closeConfirm) return Promise.resolve(true);
-        if (this.closePromptPromise) return this.closePromptPromise;
-        this.closePromptPromise = Promise.resolve(this.closeConfirm(tasks))
-            .catch(() => true)
-            .finally(() => { this.closePromptPromise = undefined; });
-        return this.closePromptPromise;
+    private samePanes(first: readonly Tab[], second: readonly Tab[]): boolean {
+        return first.length === second.length && first.every(pane => second.includes(pane));
+    }
+
+    private confirmClosingTasks(target: Tab | App, panes: readonly Tab[], tasks: Task[]): Promise<boolean> {
+        const pending = this.closePrompt;
+        if (pending) {
+            return pending.target === target && this.samePanes(pending.panes, panes) ? pending.result : Promise.resolve(false);
+        }
+        const handler = this.closeConfirm;
+        if (!handler) return Promise.resolve(false);
+        const result = Promise.resolve().then(() => handler(tasks, target === this.app))
+            .catch(() => false)
+            .finally(() => { this.closePrompt = undefined; });
+        this.closePrompt = { target, panes, result };
+        return result;
+    }
+
+    private async withBoundedRecovery(tabs: readonly Tab[], close: () => Promise<void>): Promise<void> {
+        const restore: (() => void)[] = [];
+        for (const tab of tabs) {
+            const original = tab.getRecoveryToken;
+            if (!original) continue;
+            const bounded: typeof original = async options => {
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                try {
+                    return await Promise.race([
+                        Promise.resolve().then(() => original.call(tab, options)),
+                        new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 1500); }),
+                    ]);
+                } catch {
+                    return null;
+                } finally {
+                    if (timer) clearTimeout(timer);
+                }
+            };
+            tab.getRecoveryToken = bounded;
+            restore.push(() => { if (tab.getRecoveryToken === bounded) tab.getRecoveryToken = original; });
+        }
+        try {
+            await close();
+        } finally {
+            restore.forEach(undo => undo());
+        }
     }
 
     projectFor(task: Task): Project | undefined {
@@ -823,6 +958,11 @@ export class WorkspaceService implements OnDestroy {
         this.cliHistory.clearCache();
         this.codex.clearHistoryCache(distro);
         this.cliDirectories.reload(distro);
+        for (const project of this.projects) {
+            if (project.distro !== distro) continue;
+            this.pendingHistory.delete(project.id);
+            this.historyScan.delete(project.id);
+        }
     }
 
     async refreshProjectHistory(project: Project): Promise<void> {
@@ -852,12 +992,15 @@ export class WorkspaceService implements OnDestroy {
                 if (this.isHistoryRemoved(entry)) return false;
                 const bound = this.historyTask(entry, project.id);
                 if (bound) {
-                    const prevTitle = bound.cliSession?.title;
-                    const canAutoRename = this.isDefaultTaskName(bound) || (Boolean(prevTitle) && bound.name === prevTitle);
+                    const prevTitle = bound.cliSession?.title ?? bound.codex?.title;
+                    const canAutoRename = this.isDefaultTaskName(bound)
+                        || (Boolean(prevTitle) && bound.name === prevTitle)
+                        || hasUnprintableTitleChars(bound.name);
                     if (entry.title && entry.title !== bound.name && !this.isDefaultNameFor(bound.executable, entry.title) && canAutoRename) {
                         this.zone.run(() => {
                             bound.name = entry.title;
                             if (bound.cliSession) bound.cliSession.title = entry.title;
+                            if (bound.codex) bound.codex.title = entry.title;
                             this.bindings.get(bound.id)?.pane.setTitle?.(`${bound.name} · ${project.name}`);
                             this.saveTask(bound);
                             void this.syncLivePaneProfile(bound, project);
@@ -891,17 +1034,36 @@ export class WorkspaceService implements OnDestroy {
             .filter(entry => !this.isHistoryRemoved(entry));
     }
 
-    async projectSessions(project: Project, limit: number): Promise<HistoryEntry[]> {
-        const native = this.cliHistory.list(project, limit, (executable) => this.availableCli(project.distro).then(items => items.includes(executable)));
-        const scopes = (await this.codex.scopes([project.distro])).filter(scope => scope.distro === project.distro);
-        const windows = await Promise.all(scopes.map(scope => this.codex.history(scope, project.directory, limit, true)));
-        const cli = (await native).map(session => ({
+    projectSessions(project: Project, limit: number, refresh = false): Promise<HistoryEntry[]> {
+        const existing = this.pendingHistory.get(project.id)?.get(limit);
+        if (existing) return existing;
+        if (refresh) this.clearHistoryCache(project.distro);
+        const pending = this.pendingHistory.get(project.id) ?? new Map<number, Promise<HistoryEntry[]>>();
+        this.pendingHistory.set(project.id, pending);
+        const scan = Symbol();
+        this.historyScan.set(project.id, scan);
+        const result = this.scanProjectSessions(project, limit).then(entries => {
+            if (this.historyScan.get(project.id) === scan) this.allProjectHistory.set(project.id, entries);
+            return entries;
+        }).finally(() => {
+            pending.delete(limit);
+            if (this.pendingHistory.get(project.id) === pending && !pending.size) this.pendingHistory.delete(project.id);
+        });
+        pending.set(limit, result);
+        return result;
+    }
+
+    private async scanProjectSessions(project: Project, limit: number): Promise<HistoryEntry[]> {
+        const [sessions, windows] = await Promise.all([
+            this.cliHistory.list(project, limit, executable => this.availableCli(project.distro).then(items => items.includes(executable))),
+            this.codex.scopes([project.distro]).then(scopes => Promise.all(scopes.filter(scope => scope.distro === project.distro)
+                .map(scope => this.codex.history(scope, project.directory, limit, true)))),
+        ]);
+        const cli = sessions.map(session => ({
             id: session.id, cwd: session.cwd, title: session.title, updatedAt: session.updatedAt, cli: session,
             scope: this.cliScope(project, session),
         }));
-        const result = [...windows.flat(), ...cli].filter(entry => this.historyProject(entry)?.id === project.id).sort((a, b) => b.updatedAt - a.updatedAt);
-        this.allProjectHistory.set(project.id, result);
-        return result;
+        return [...windows.flat(), ...cli].filter(entry => this.historyProject(entry)?.id === project.id).sort((a, b) => b.updatedAt - a.updatedAt);
     }
 
     async entryFor(task: Task): Promise<HistoryEntry | undefined> {
@@ -965,6 +1127,8 @@ export class WorkspaceService implements OnDestroy {
         this.historyLoads.delete(project.id);
         this.projectHistory.delete(project.id);
         this.allProjectHistory.delete(project.id);
+        this.pendingHistory.delete(project.id);
+        this.historyScan.delete(project.id);
         this.historyHasMore.delete(project.id);
         if (this.selected?.projectId === project.id) this.selectTask(null);
         this.treeVersion++;
@@ -1099,7 +1263,7 @@ export class WorkspaceService implements OnDestroy {
         const directory = equalPath(entry.cwd, project.directory, project.distro) ? undefined : entry.cwd;
         return this.newTask({ id: randomUUID(), projectId: project.id, name: entry.title, executable: cli?.executable ?? 'codex',
             args: cli?.args ?? [], cliSession: cli, directory, lastActiveAt: entry.updatedAt,
-            codex: cli ? undefined : { accountId: entry.scope.id, sessionId: entry.id } });
+            codex: cli ? undefined : { accountId: entry.scope.id, sessionId: entry.id, title: entry.title } });
     }
 
     async start(task: Task): Promise<void> {
@@ -1152,7 +1316,7 @@ export class WorkspaceService implements OnDestroy {
                 if (project.distro && brandExec === 'agy') {
                     const clip = await prepareAgyWslClipboard(project).catch(() => undefined);
                     if (clip) {
-                        command = { ...command, wslClipBin: clip.binDir, env: { ...command.env, TABBY_ONEAI_CLIP_DIR: clip.wslClipDir } };
+                        command = { ...command, wslClipBin: clip };
                     }
                 }
             }
@@ -1294,6 +1458,28 @@ export class WorkspaceService implements OnDestroy {
     ): void {
         const received = subscribe(({ detail, activity, sessionId, transcript }, fresh = true) => this.zone.run(() => {
             if (fresh) this.reviveTimeoutFailedTask(task);
+            const screen = pane.frontend?.xterm;
+            const onAuthPrompt = !this.updatingTasks.has(task.id) && hasScreenAuthPrompt(screen);
+            const reauth = !transcript && cliBrand(task.executable)?.executable === 'agy'
+                ? this.activeAgyReauth(task.id)
+                : undefined;
+            if (reauth) {
+                if (onAuthPrompt) {
+                    reauth.sawAuthPrompt = true;
+                    return;
+                }
+                if (fresh && sessionId) {
+                    if (sessionId !== reauth.sessionId) {
+                        if (detail.quota || reauth.sawAuthPrompt || (screen && terminalEditorActivity(screen) !== undefined)) {
+                            this.completeAgyReauthReload(task, pane, events);
+                        }
+                        return;
+                    }
+                    if (reauth.sawAuthPrompt && (detail.quota || (screen && terminalEditorActivity(screen) === 'ready'))) {
+                        this.clearAgyReauth(task.id);
+                    }
+                }
+            }
             const safeActivity = this.resolveTaskActivity(task, pane, activity);
             if (safeActivity) this.agyMeterActivities.set(task.id, safeActivity);
             const sameSession = !sessionId || sessionId === task.cliSession?.id;
@@ -1303,7 +1489,6 @@ export class WorkspaceService implements OnDestroy {
                 : (existingTokens ?? (task.cliSession ? undefined : detail.tokens));
             const hasError = safeActivity === 'working' ? false : task.detail?.hasError;
             task.detail = { ...detail, tokens: nextTokens, hasError };
-            const screen = pane.frontend?.xterm;
             const tasksRunning = safeActivity !== 'waiting' && hasActiveFooterTasks(screen);
             const screenErr = safeActivity === 'ready' && screen && terminalEditorActivity(screen) === 'error';
             const rawResolved = tasksRunning ? 'working' : safeActivity === 'ready' && (hasError || screenErr) ? 'error' : safeActivity;
@@ -1389,7 +1574,7 @@ export class WorkspaceService implements OnDestroy {
             const matchedAccount = restored.codexHome
                 ? this.codex.accounts.find(item => item.distro === project.distro && equalPath(item.directory, restored.codexHome!, project.distro))
                 : undefined;
-            codex = { accountId: matchedAccount?.id ?? defaultAccount, sessionId: restored.sessionId };
+            codex = { accountId: matchedAccount?.id ?? defaultAccount, sessionId: restored.sessionId, title: name };
         } else if (restored.sessionId && restored.args.length
             && (executable === 'agy' || executable === 'pi' || executable === 'opencode' || executable === 'kimi'
                 || executable === 'claude' || executable === 'grok' || executable === 'copilot')) {
@@ -1482,10 +1667,7 @@ export class WorkspaceService implements OnDestroy {
         this.bindings.set(task.id, { pane, events });
         const origCanClose = pane.canClose?.bind(pane);
         pane.canClose = async () => {
-            if (!this.bypassClosePrompt && isTaskActiveExecution(task)) {
-                const confirmed = await this.confirmClosingTasks([task]);
-                if (!confirmed) return false;
-            }
+            if (isTaskActiveExecution(task)) return this.confirmClosingTasks(pane, [pane], [task]);
             return origCanClose ? origCanClose() : true;
         };
         events.add(() => { pane.canClose = origCanClose; });
@@ -1504,11 +1686,11 @@ export class WorkspaceService implements OnDestroy {
             events.add(() => { pane.getRecoveryToken = origGetRecoveryToken; });
         }
         const isWslAgy = Boolean(this.projectFor(task)?.distro && cliBrand(task.executable)?.executable === 'agy');
-        if (isWslAgy && typeof pane.paste === 'function') {
+        if (isWslAgy && pane.paste && pane.sendInput && this.platform.readClipboard) {
             const origPaste = pane.paste.bind(pane);
             pane.paste = async () => {
                 const text = this.platform.readClipboard?.();
-                if (!text && syncAgyClipboardSnapshot(this.platform)) {
+                if (!text) {
                     pane.sendInput?.('\x1bv');
                     return;
                 }
@@ -1522,14 +1704,12 @@ export class WorkspaceService implements OnDestroy {
         pane.icon = cliIcon(task.executable);
         this.setTaskStatus(task, pane.session?.open ? 'running' : 'starting');
         let sessionEvents: Subscription | undefined;
-        let recentUpdateProbe = '';
-        const enterSelfUpdate = (chunk = '') => {
+        const enterSelfUpdate = () => {
             let state = this.updatingTasks.get(task.id);
             if (!state) {
                 state = { startedAt: Date.now(), output: '' };
                 this.updatingTasks.set(task.id, state);
             }
-            if (chunk) state.output = (state.output + '\n' + stripTerminalEscapes(chunk)).slice(-4096);
             if (pane.profile && pane.profile.behaviorOnSessionEnd !== 'keep') {
                 try { pane.profile.behaviorOnSessionEnd = 'keep'; } catch { /* Ignore readonly profile proxy. */ }
             }
@@ -1571,7 +1751,6 @@ export class WorkspaceService implements OnDestroy {
                     if (events.closed || this.bindings.get(task.id)?.pane !== pane) return;
                     this.updatingTasks.delete(task.id);
                     this.turnArmed.delete(task.id);
-                    recentUpdateProbe = '';
                     if (pane.profile && pane.profile.behaviorOnSessionEnd !== 'close') {
                         try { pane.profile.behaviorOnSessionEnd = 'close'; } catch { /* Ignore readonly profile proxy. */ }
                     }
@@ -1595,19 +1774,24 @@ export class WorkspaceService implements OnDestroy {
         watchSession();
         events.add(pane.sessionChanged$?.subscribe(watchSession));
         events.add(() => sessionEvents?.unsubscribe());
+        const cliExec = !task.codex ? (cliBrand(task.executable)?.executable ?? task.cliSession?.executable) : undefined;
         let inputLine = '';
         const watchInput = () => events.add(pane.frontend?.input$?.subscribe(data => {
-            if (task.status === 'starting' || (task.status === 'failed' && task.error === sessionOpenTimeoutMessage)) {
+            if (pane.session?.open && (task.status === 'starting' || (task.status === 'failed' && task.error === sessionOpenTimeoutMessage))) {
                 this.zone.run(() => this.reviveTimeoutFailedTask(task));
             }
             const text = typeof data === 'string' ? data : Buffer.isBuffer(data) ? data.toString('utf8') : String(data ?? '');
-            if (isWslAgy && /\x16|\x1b[vV]|\x1b\[118;[35]u/.test(text)) {
-                syncAgyClipboardSnapshot(this.platform);
-            }
             if (/[\r\n]|\x1bOM|\x1b\[13;[0-9;]*u/.test(text)) {
                 this.turnArmed.add(task.id);
-                if (screenHasSelectedUpdateNow(pane.frontend?.xterm) || isCliSelfUpdateCommand(inputLine)) {
+                const submitted = text.startsWith('\x1b') ? inputLine : inputLine + text.split(/[\r\n]/, 1)[0];
+                if (screenHasSelectedUpdateNow(pane.frontend?.xterm) || isCliSelfUpdateCommand(submitted)) {
                     enterSelfUpdate();
+                } else if (cliExec === 'agy') {
+                    if (isCliSessionSwitchCommand(submitted)) {
+                        this.clearAgyReauth(task.id);
+                    } else if (isCliReauthCommand(submitted) || screenHasSelectedReauthCommand(pane.frontend?.xterm)) {
+                        this.beginAgyReauth(task, false);
+                    }
                 }
                 inputLine = '';
                 return;
@@ -1636,7 +1820,6 @@ export class WorkspaceService implements OnDestroy {
         if (pane.frontend?.input$) watchInput();
         else events.add(pane.frontendReady$?.subscribe(watchInput));
         let hasOscStatus = false;
-        const cliExec = !task.codex ? (cliBrand(task.executable)?.executable ?? task.cliSession?.executable) : undefined;
         if (restored && (cliExec === 'agy' || cliExec === 'claude')) {
             void this.restoreAgyMeter(task, pane, events);
         }
@@ -1660,14 +1843,15 @@ export class WorkspaceService implements OnDestroy {
                 });
             }));
             const watchCodexScreen = () => {
-                const screen = pane.frontend?.xterm;
-                if (!screen?.onWriteParsed) return;
+                const terminal = pane.frontend?.xterm;
+                if (!terminal?.onWriteParsed) return;
                 let throttleTimer: ReturnType<typeof setTimeout> | undefined;
                 let lastRun = 0;
                 const runCheck = () => {
                     throttleTimer = undefined;
                     lastRun = Date.now();
                     if (this.updatingTasks.has(task.id) || this.restartingTasks.has(task.id)) return;
+                    const screen = snapshotScreen(terminal);
                     if (!this.turnArmed.has(task.id) && hasScreenAuthPrompt(screen)) {
                         this.authWaitingTasks.add(task.id);
                         if (task.activity !== 'waiting') this.zone.run(() => this.setActivity(task, 'waiting'));
@@ -1684,7 +1868,7 @@ export class WorkspaceService implements OnDestroy {
                     }
                 };
                 this.zone.runOutsideAngular(() => {
-                    const listener = screen.onWriteParsed(() => {
+                    const listener = terminal.onWriteParsed(() => {
                         const elapsed = Date.now() - lastRun;
                         if (elapsed >= 100) {
                             if (throttleTimer) { clearTimeout(throttleTimer); throttleTimer = undefined; }
@@ -1722,27 +1906,39 @@ export class WorkspaceService implements OnDestroy {
                 : executable === 'pi' || executable === 'agy' || executable === 'claude' || executable === 'kimi' ? terminalEditorActivity : undefined;
             if (readActivity) {
                 const watchEditor = () => {
-                    const screen = pane.frontend?.xterm;
-                    if (!screen?.onWriteParsed) return;
+                    const terminal = pane.frontend?.xterm;
+                    if (!terminal?.onWriteParsed) return;
                     let throttleTimer: ReturnType<typeof setTimeout> | undefined;
                     let lastRun = 0;
                     const runUpdate = () => {
                         throttleTimer = undefined;
                         lastRun = Date.now();
                         if (this.restartingTasks.has(task.id)) return;
+                        const screen = snapshotScreen(terminal);
                         if (hasScreenInterrupt(screen) || hasActiveFooterTasks(screen)) this.turnArmed.add(task.id);
-                        if (!this.turnArmed.has(task.id) && !this.updatingTasks.has(task.id) && hasScreenAuthPrompt(screen)) {
+                        const onAuthPrompt = !this.updatingTasks.has(task.id) && hasScreenAuthPrompt(screen);
+                        if (onAuthPrompt && (!this.turnArmed.has(task.id) || executable === 'agy' || this.agyReauthSessions.has(task.id))) {
                             this.authWaitingTasks.add(task.id);
+                            if (executable === 'agy') {
+                                this.agyMeterActivities.delete(task.id);
+                                this.beginAgyReauth(task, true);
+                            }
                             if (task.activity !== 'waiting') this.zone.run(() => this.setActivity(task, 'waiting'));
                             return;
                         }
                         const activity = this.resolveTaskActivity(task, pane, readActivity(screen));
-                        if (executable === 'agy' && task.detail?.quota) {
-                            const meterActivity = this.agyMeterActivities.get(task.id);
-                            const tasksRunning = meterActivity !== 'waiting' && hasActiveFooterTasks(screen);
-                            const resolved = this.resolveTaskActivity(task, pane, tasksRunning ? 'working' : activity === 'error' ? 'error' : meterActivity);
-                            if (resolved && resolved !== task.activity) this.zone.run(() => this.setActivity(task, resolved));
-                            return;
+                        if (executable === 'agy') {
+                            const reauth = this.activeAgyReauth(task.id);
+                            if (reauth && reauth.sawAuthPrompt && activity === 'ready' && !onAuthPrompt) {
+                                this.scheduleAgyReauthSettle(task, pane, events);
+                            }
+                            if (task.detail?.quota) {
+                                const meterActivity = this.agyMeterActivities.get(task.id);
+                                const tasksRunning = meterActivity !== 'waiting' && hasActiveFooterTasks(screen);
+                                const resolved = this.resolveTaskActivity(task, pane, tasksRunning ? 'working' : activity === 'error' ? 'error' : (meterActivity ?? activity));
+                                if (resolved && resolved !== task.activity) this.zone.run(() => this.setActivity(task, resolved));
+                                return;
+                            }
                         }
                         if (hasOscStatus && activity !== 'error' && !(executable === 'grok' && activity === 'waiting')) return;
                         if (activity && activity !== task.activity) this.zone.run(() => this.setActivity(task, activity));
@@ -1776,7 +1972,7 @@ export class WorkspaceService implements OnDestroy {
                                 throttleTimer = setTimeout(runUpdate, 100 - elapsed);
                             }
                         };
-                        const listener = screen.onWriteParsed(update);
+                        const listener = terminal.onWriteParsed(update);
                         events.add(() => {
                             if (throttleTimer) clearTimeout(throttleTimer);
                             listener.dispose();
@@ -1800,11 +1996,9 @@ export class WorkspaceService implements OnDestroy {
         let oscRemainder = '';
         let oscProgressRemainder = '';
         events.add(pane.output$?.subscribe(output => {
-            const plainChunk = stripTerminalEscapes(output);
-            recentUpdateProbe = (recentUpdateProbe + plainChunk).slice(-1024);
             const activeUpdate = this.updatingTasks.get(task.id);
             if (activeUpdate) {
-                activeUpdate.output = (activeUpdate.output + plainChunk).slice(-4096);
+                activeUpdate.output = (activeUpdate.output + stripTerminalEscapes(output)).slice(-4096);
                 if (Date.now() - activeUpdate.startedAt > 1500
                     && /\b(?:already\s+up\s+to\s+date|no\s+updates?\s+available|is\s+up\s+to\s+date)\b/i.test(activeUpdate.output)) {
                     this.updatingTasks.delete(task.id);
@@ -1814,12 +2008,10 @@ export class WorkspaceService implements OnDestroy {
                 } else if (task.activity !== 'working') {
                     this.zone.run(() => this.setActivity(task, 'working'));
                 }
-            } else if (isCliSelfUpdateOutput(plainChunk) || isCliSelfUpdateOutput(recentUpdateProbe)) {
-                enterSelfUpdate(plainChunk);
             }
-            if (output.includes('7501;') || oscRemainder) {
+            if (output.includes('\x1b') || oscRemainder) {
                 const combined = oscRemainder + output;
-                let oscActivity = parseProgramStatusOsc(combined);
+                let oscActivity = combined.includes('\x1b]7501;') ? parseProgramStatusOsc(combined) : undefined;
                 if (oscActivity) hasOscStatus = true;
                 if (oscActivity === 'ready' && !hasScreenAbort(pane.frontend?.xterm)
                     && (task.detail?.hasError || (pane.frontend?.xterm && terminalEditorActivity(pane.frontend.xterm) === 'error'))) {
@@ -1829,12 +2021,11 @@ export class WorkspaceService implements OnDestroy {
                 if (oscActivity && oscActivity !== task.activity) {
                     this.zone.run(() => this.setActivity(task, oscActivity));
                 }
-                const lastEsc = combined.lastIndexOf('\x1b]7501;');
-                oscRemainder = lastEsc >= 0 && combined.length - lastEsc < 256 ? combined.slice(lastEsc) : '';
+                oscRemainder = pendingOsc(combined, '\x1b]7501;', 256);
             }
-            if (cliExec === 'grok' && (output.includes('9;4;') || oscProgressRemainder)) {
+            if (cliExec === 'grok' && (output.includes('\x1b') || oscProgressRemainder)) {
                 const combined = oscProgressRemainder + output;
-                let progressActivity = parseProgressOsc(combined);
+                let progressActivity = combined.includes('\x1b]9;4;') ? parseProgressOsc(combined) : undefined;
                 if (progressActivity) hasOscStatus = true;
                 if (progressActivity === 'ready' && !hasScreenAbort(pane.frontend?.xterm)
                     && (task.detail?.hasError || (pane.frontend?.xterm && grokActivity(pane.frontend.xterm) === 'error'))) {
@@ -1844,8 +2035,7 @@ export class WorkspaceService implements OnDestroy {
                 if (progressActivity && progressActivity !== task.activity) {
                     this.zone.run(() => this.setActivity(task, progressActivity));
                 }
-                const lastEsc = combined.lastIndexOf('\x1b]9;4;');
-                oscProgressRemainder = lastEsc >= 0 && combined.length - lastEsc < 64 ? combined.slice(lastEsc) : '';
+                oscProgressRemainder = pendingOsc(combined, '\x1b]9;4;', 64);
             }
             if (task.codex?.sessionId && !this.turnArmed.has(task.id) && !task.error) {
                 startupOutput = (startupOutput + output).slice(-2048);
@@ -1855,24 +2045,28 @@ export class WorkspaceService implements OnDestroy {
                     this.setActivity(task, 'error');
                 });
             }
-            if ((pane.session?.open || hasVisibleTerminalText(output))
-                && (task.status === 'starting' || (task.status === 'failed' && task.error === sessionOpenTimeoutMessage))) {
+            const opening = task.status === 'starting' || (task.status === 'failed' && task.error === sessionOpenTimeoutMessage);
+            const markUnread = shouldMarkTaskUnread(task, this.selected, this.blurredAt.get(task.id), Date.now());
+            const lookupDetails = task.status === 'running' && !this.detailPending.has(task.id)
+                && Date.now() - (this.detailTime.get(task.id) ?? 0) >= 4000 && this.isDefaultTaskName(task);
+            const visible = ((opening && !pane.session?.open) || markUnread || lookupDetails) && hasVisibleTerminalText(output);
+            if (opening && (pane.session?.open || visible)) {
                 this.zone.run(() => this.reviveTimeoutFailedTask(task));
             }
-            if (task.status === 'running' && hasVisibleTerminalText(output)) {
-                if (shouldMarkTaskUnreadOnOutput(task, this.selected, output, this.blurredAt.get(task.id))) {
+            if (visible) {
+                if (markUnread) {
                     this.zone.run(() => {
                         task.unread = true;
                         this.treeVersion++;
                     });
                 }
-                if (this.isDefaultTaskName(task)) void this.updateDetails(task);
+                if (lookupDetails) void this.updateDetails(task);
             }
         }));
-        this.waitForSessionOpen(task, pane, events, restored);
+        this.waitForSessionOpen(task, pane, events);
     }
 
-    private waitForSessionOpen(task: Task, pane: Tab, events: Subscription, restored = false): void {
+    private waitForSessionOpen(task: Task, pane: Tab, events: Subscription): void {
         if (pane.session?.open) {
             this.zone.run(() => this.reviveTimeoutFailedTask(task));
             return;
@@ -1885,8 +2079,9 @@ export class WorkspaceService implements OnDestroy {
                 if (pane.session?.open) {
                     this.zone.run(() => this.reviveTimeoutFailedTask(task));
                     clearInterval(timer);
-                } else if (!restored && task.status === 'starting' && Date.now() >= deadline) {
-                    this.zone.run(() => {
+                } else if (Date.now() >= deadline) {
+                    clearInterval(timer);
+                    if (task.status === 'starting') this.zone.run(() => {
                         this.setTaskStatus(task, 'failed');
                         task.error = sessionOpenTimeoutMessage;
                     });
@@ -1946,7 +2141,7 @@ export class WorkspaceService implements OnDestroy {
             if (project.distro && brandExec === 'agy') {
                 const clip = await prepareAgyWslClipboard(project).catch(() => undefined);
                 if (clip) {
-                    command = { ...command, wslClipBin: clip.binDir, env: { ...command.env, TABBY_ONEAI_CLIP_DIR: clip.wslClipDir } };
+                    command = { ...command, wslClipBin: clip };
                 }
             }
         }
@@ -1975,26 +2170,92 @@ export class WorkspaceService implements OnDestroy {
         }
     }
 
+    private beginAgyReauth(task: Task, sawAuthPrompt: boolean): void {
+        if (cliBrand(task.executable)?.executable !== 'agy') return;
+        const sessionId = task.cliSession?.id;
+        if (!sessionId) return;
+        const existing = this.agyReauthSessions.get(task.id);
+        if (existing) {
+            if (sawAuthPrompt) existing.sawAuthPrompt = true;
+            existing.triggeredAt = Date.now();
+            if (existing.settleTimer) {
+                clearTimeout(existing.settleTimer);
+                existing.settleTimer = undefined;
+            }
+            return;
+        }
+        this.agyReauthSessions.set(task.id, { sessionId, sawAuthPrompt, triggeredAt: Date.now() });
+    }
+
+    private activeAgyReauth(taskId: string) {
+        const state = this.agyReauthSessions.get(taskId);
+        if (!state) return undefined;
+        if (!state.sawAuthPrompt && Date.now() - state.triggeredAt > 5 * 60 * 1000) {
+            this.clearAgyReauth(taskId);
+            return undefined;
+        }
+        return state;
+    }
+
+    private clearAgyReauth(taskId: string): void {
+        const state = this.agyReauthSessions.get(taskId);
+        if (state?.settleTimer) clearTimeout(state.settleTimer);
+        this.agyReauthSessions.delete(taskId);
+    }
+
+    private scheduleAgyReauthSettle(task: Task, pane: Tab, events: Subscription): void {
+        const state = this.activeAgyReauth(task.id);
+        if (!state || !state.sawAuthPrompt || state.settleTimer || this.restartingTasks.has(task.id)) return;
+        state.settleTimer = setTimeout(() => {
+            state.settleTimer = undefined;
+            if (events.closed || this.bindings.get(task.id)?.pane !== pane || this.restartingTasks.has(task.id)) return;
+            const current = this.activeAgyReauth(task.id);
+            if (!current || !current.sawAuthPrompt) return;
+            if (hasScreenAuthPrompt(pane.frontend?.xterm)) return;
+            this.completeAgyReauthReload(task, pane, events);
+        }, 800);
+        events.add(() => {
+            if (state.settleTimer) {
+                clearTimeout(state.settleTimer);
+                state.settleTimer = undefined;
+            }
+        });
+    }
+
+    private completeAgyReauthReload(task: Task, pane: Tab, events: Subscription): void {
+        if (this.restartingTasks.has(task.id) || events.closed || this.bindings.get(task.id)?.pane !== pane) return;
+        this.clearAgyReauth(task.id);
+        this.authWaitingTasks.delete(task.id);
+        this.recoverSiblingAuthWaitingTasks(task);
+        void this.restartAuthSiblingInPlace(task, pane, events);
+    }
+
     private authRuntimeKey(task: Task): string | undefined {
         const project = this.projectFor(task);
         if (!project) return undefined;
         const exec = task.codex ? 'codex' : (cliBrand(task.executable)?.executable ?? task.cliSession?.executable);
         if (!exec) return undefined;
-        return `${project.distro?.toLowerCase() ?? 'windows'}|${exec}`;
+        const directory = task.cliSession?.dataDirectory ?? task.dataDirectory;
+        const scope = task.codex ? ['account', task.codex.accountId] : ['directory', directory];
+        return JSON.stringify([project.distro?.toLowerCase() ?? 'windows', exec, ...scope]);
     }
 
     private recoverSiblingAuthWaitingTasks(authenticatedTask: Task): void {
         const key = this.authRuntimeKey(authenticatedTask);
         if (!key) return;
+        const now = Date.now();
         for (const other of this.tasks) {
             if (other.id === authenticatedTask.id) continue;
-            if (!this.authWaitingTasks.has(other.id) || this.authRetriedTasks.has(other.id)) continue;
+            if (!this.authWaitingTasks.has(other.id)) continue;
+            const lastRetried = this.authRetriedAt.get(other.id);
+            if (lastRetried !== undefined && now - lastRetried < 15000) continue;
             if (this.turnArmed.has(other.id) || this.updatingTasks.has(other.id) || this.restartingTasks.has(other.id)) continue;
             if (this.authRuntimeKey(other) !== key) continue;
             const binding = this.bindings.get(other.id);
             if (!binding) continue;
-            this.authRetriedTasks.add(other.id);
+            this.authRetriedAt.set(other.id, now);
             this.authWaitingTasks.delete(other.id);
+            this.clearAgyReauth(other.id);
             void this.restartAuthSiblingInPlace(other, binding.pane, binding.events);
         }
     }
@@ -2002,6 +2263,9 @@ export class WorkspaceService implements OnDestroy {
     private async restartAuthSiblingInPlace(task: Task, pane: Tab, events: Subscription): Promise<void> {
         if (events.closed || this.bindings.get(task.id)?.pane !== pane) return;
         this.restartingTasks.add(task.id);
+        this.turnArmed.delete(task.id);
+        this.agyLiveSessionIds.delete(task.id);
+        this.agyMeterActivities.delete(task.id);
         this.zone.run(() => {
             task.error = undefined;
             task.activity = undefined;
@@ -2106,6 +2370,7 @@ export class WorkspaceService implements OnDestroy {
     }
 
     private async syncCliTaskSession(task: Task, project: Project, executable: CliSession['executable']): Promise<void> {
+        if (executable === 'agy' && this.activeAgyReauth(task.id)) return;
         const liveAgyId = executable === 'agy' ? this.agyLiveSessionIds.get(task.id) : undefined;
         const targetId = liveAgyId ?? task.cliSession?.id;
         const sessions = await this.cliHistory.listForCli(project, executable, targetId ? 200 : 15);
@@ -2156,7 +2421,9 @@ export class WorkspaceService implements OnDestroy {
         this.zone.run(() => {
             const prevUpdated = task.cliSession?.updatedAt ?? 0;
             const prevTitle = task.cliSession?.title;
-            const canAutoRename = this.isDefaultTaskName(task) || (Boolean(prevTitle) && task.name === prevTitle);
+            const canAutoRename = this.isDefaultTaskName(task)
+                || (Boolean(prevTitle) && task.name === prevTitle)
+                || hasUnprintableTitleChars(task.name);
             const renamed = Boolean(
                 fresh.title
                 && fresh.title !== task.name
@@ -2205,8 +2472,9 @@ export class WorkspaceService implements OnDestroy {
         this.turnArmed.delete(task.id);
         this.newSessionExcludedKeys.delete(task.id);
         this.agyLiveSessionIds.delete(task.id);
+        this.clearAgyReauth(task.id);
         this.authWaitingTasks.delete(task.id);
-        this.authRetriedTasks.delete(task.id);
+        this.authRetriedAt.delete(task.id);
         this.restartingTasks.delete(task.id);
         this.updatingTasks.delete(task.id);
         this.titleIds.delete(task.id);
@@ -2320,8 +2588,23 @@ export class WorkspaceService implements OnDestroy {
                         this.removedSessions = load(removedSessionsKey);
                     }
                 }
-                if (sessionId && detail?.summary && !detail.summary.startsWith('/') && this.isDefaultTaskName(task)) {
-                    task.name = detail.summary;
+                const prevCodexTitle = codex.title;
+                const hasBrokenTitle = hasUnprintableTitleChars(task.name);
+                const officialTitle = detail?.title && !this.isDefaultNameFor(task.executable, detail.title) ? detail.title : undefined;
+                const fallbackSummary = detail?.summary && !this.isDefaultNameFor(task.executable, detail.summary) ? detail.summary : undefined;
+                const canPromoteOfficial = this.isDefaultTaskName(task)
+                    || (Boolean(prevCodexTitle) && task.name === prevCodexTitle)
+                    || hasBrokenTitle;
+                const nextName = sessionId
+                    ? (officialTitle && canPromoteOfficial
+                        ? officialTitle
+                        : (fallbackSummary && (this.isDefaultTaskName(task) || hasBrokenTitle)
+                            ? fallbackSummary
+                            : (hasBrokenTitle ? clip(task.name) || undefined : undefined)))
+                    : undefined;
+                if (nextName && nextName !== task.name) {
+                    task.name = nextName;
+                    codex.title = nextName;
                     this.bindings.get(task.id)?.pane.setTitle?.(`${task.name} · ${project.name}`);
                     changed = true;
                 }
