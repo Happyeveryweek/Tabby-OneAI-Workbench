@@ -211,6 +211,36 @@ export function profileFor(id: string, title: string, project: Project, command:
     };
 }
 
+export function shellProfileFor(project: Project): LocalProfile {
+    if (project.distro) {
+        return {
+            id: `tabby-oneai-shell:${project.id}`,
+            type: 'local',
+            name: `${project.name} · WSL`,
+            icon: 'fas fa-terminal',
+            disableDynamicTitle: false,
+            behaviorOnSessionEnd: 'close',
+            options: {
+                command: wsl,
+                args: ['--distribution', project.distro, '--cd', project.directory],
+            },
+        };
+    }
+    return {
+        id: `tabby-oneai-shell:${project.id}`,
+        type: 'local',
+        name: `${project.name} · PS7`,
+        icon: 'fas fa-terminal',
+        disableDynamicTitle: false,
+        behaviorOnSessionEnd: 'close',
+        options: {
+            command: powershell,
+            args: ['-NoLogo'],
+            cwd: project.directory,
+        },
+    };
+}
+
 export function runtimeProject(distro?: string): Project {
     return { id: '', name: '', directory: distro ? '/' : homedir(), distro };
 }

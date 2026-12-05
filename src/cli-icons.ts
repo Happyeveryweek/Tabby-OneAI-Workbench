@@ -179,3 +179,10 @@ export function cliBrand(executable: string): typeof supportedCli[number] | unde
 const systemTerminal = brand('系统终端', 'pwsh', terminalIconSource);
 
 export function cliIcon(executable: string): string { return cliBrand(executable)?.icon ?? 'fas fa-terminal'; }
+
+const tabSpinnerHtml = '<span class="oneai-tab-spinner" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>';
+
+export function cliTabIcon(executable: string, running = false): string {
+    const icon = cliIcon(executable);
+    return running && icon.startsWith('<') ? `${tabSpinnerHtml}${icon}` : icon;
+}

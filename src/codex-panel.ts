@@ -45,6 +45,13 @@ interface DirectoryRow { id: string; name: string; directory: string; exists?: b
             border-radius:11px; background-color:var(--oneai-opaque-base,light-dark(#f4f7fb,#151d28));
             background-image:linear-gradient(var(--palette-surface,var(--theme-bg-more,#18222e)),var(--palette-surface,var(--theme-bg-more,#18222e)));
             border:1px solid var(--palette-line-strong,var(--line)); box-shadow:0 14px 36px #0007; display:flex; flex-direction:column; gap:2px; }
+        .cselect-popover::-webkit-scrollbar { width:6px; height:6px; }
+        .cselect-popover::-webkit-scrollbar-track,.cselect-popover::-webkit-scrollbar-corner { background:transparent; }
+        .cselect-popover::-webkit-scrollbar-button { display:none; width:0; height:0; }
+        .cselect-popover::-webkit-scrollbar-thumb { background-color:transparent; border-radius:999px; border:1.5px solid transparent;
+            background-clip:content-box; min-height:28px; }
+        .cselect-popover:hover::-webkit-scrollbar-thumb { background-color:color-mix(in srgb,var(--palette-fg-subtle,currentColor) 34%,transparent); }
+        .cselect-popover::-webkit-scrollbar-thumb:hover { background-color:color-mix(in srgb,var(--palette-fg-subtle,currentColor) 58%,transparent); }
         .cselect-option { width:100%; padding:7px 9px; border:0; border-radius:7px; background:transparent;
             color:var(--palette-fg-muted,inherit); display:flex; align-items:center; gap:8px; text-align:start; }
         .cselect-option:hover { background:var(--palette-hover,color-mix(in srgb,currentColor 8%,transparent)); color:var(--palette-fg,inherit); }
@@ -93,12 +100,11 @@ interface DirectoryRow { id: string; name: string; directory: string; exists?: b
             background:color-mix(in srgb,currentColor 5%,transparent); padding:2px 7px; border-radius:6px;
             color:inherit; overflow-wrap:anywhere; user-select:text; }
 
-        /* 统一状态胶囊 */
-        .state-badge { display:inline-flex; align-items:center; gap:5px; height:19px; padding:0 7px; border-radius:999px;
-            font-size:var(--oneai-size-small); font-weight:600; white-space:nowrap;
-            color:var(--state-color); background:color-mix(in srgb,var(--state-color) 13%,transparent);
-            border:1px solid color-mix(in srgb,var(--state-color) 32%,transparent); }
-        .state-badge::before { content:''; width:6px; height:6px; border-radius:50%; background:currentColor; }
+        /* 统一状态标识（无背景衬托：5px 静态实心小圆点 + 语义色文字） */
+        .state-badge { display:inline-flex; align-items:center; gap:5px; padding:0; border-radius:0;
+            font-size:var(--oneai-size-small); font-weight:600; line-height:1.2; white-space:nowrap;
+            color:var(--state-color); background:transparent; border:0; }
+        .state-badge::before { content:''; width:5px; height:5px; border-radius:50%; background:currentColor; flex:none; }
         .state-ok { --state-color:var(--palette-success,light-dark(#096b4c,#34d399)); }
         .state-warn { --state-color:var(--palette-warning,light-dark(#895c06,#fbbf24)); }
         .state-neutral { --state-color:var(--palette-fg-subtle,color-mix(in srgb,currentColor 70%,transparent)); }

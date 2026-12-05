@@ -1,4 +1,4 @@
-import { ChangeDetectorRef, Component, ElementRef, HostListener, Inject, Injectable, Injector, Input, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { AfterViewInit, ChangeDetectorRef, Component, ElementRef, HostListener, Inject, Injectable, Injector, Input, NgZone, OnDestroy, OnInit, ViewChild } from '@angular/core';
 import { Subject } from 'rxjs';
 import type { Subscription } from 'rxjs';
 import { BaseTabComponent } from './host';
@@ -11,7 +11,7 @@ import { statusDisplay, taskStatusLabel, WorkspaceService } from './workspace';
 import type { Task } from './workspace';
 import { defaultAccount } from './codex';
 import type { HistoryEntry } from './codex';
-import type { Quota, QuotaWindow } from './codex-data';
+import type { Quota, QuotaPool, QuotaWindow } from './codex-data';
 
 const pluginVersion = (require('../package.json') as { version: string }).version;
 
@@ -47,37 +47,59 @@ const theme = `
     .quiet { opacity:.73 }
     .ellipsis { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
 
-    /* 全插件唯一统一状态视觉规范：Running=绿, Ready/Online=青蓝, Waiting/Starting=琥珀, Failed=红, Exited=空心灰环 */
+    /* 全插件唯一统一状态视觉规范：无背景衬托，静态 5px 实心小圆点 + 语义色英文；仅左侧栏运行中会话行使用 2×4 方块点阵旋转 */
     .running,.working { color:var(--oneai-green) }
-    .starting,.unread,.waiting { color:var(--oneai-amber) }
+    .starting,.unread,.waiting,.dormant { color:var(--oneai-amber) }
     .ready,.online { color:var(--oneai-accent) }
     .stopped { color:var(--palette-fg-faint,color-mix(in srgb,currentColor 52%,transparent)) }
     .failed,.error { color:var(--oneai-red) }
 
-    @keyframes oneai-dot-pulse {
-        0%, 100% { transform:scale(1); box-shadow:0 0 0 2px color-mix(in srgb,currentColor 26%,transparent); }
-        50% { transform:scale(1.18); box-shadow:0 0 0 4.5px color-mix(in srgb,currentColor 45%,transparent); }
-    }
-    .dot { width:6.5px; height:6.5px; border-radius:50%; background:currentColor; flex:none; box-sizing:border-box; }
-    .dot.running,.dot.working,.running > .dot,.working > .dot {
-        box-shadow:0 0 0 2px color-mix(in srgb,var(--oneai-green) 24%,transparent);
-        animation:oneai-dot-pulse 1.5s ease-in-out infinite;
-    }
-    .dot.starting,.dot.waiting,.starting > .dot,.waiting > .dot {
-        box-shadow:0 0 0 2px color-mix(in srgb,var(--oneai-amber) 24%,transparent);
-        animation:oneai-dot-pulse 1.8s ease-in-out infinite;
-    }
-    .dot.failed,.dot.error,.failed > .dot,.error > .dot {
-        box-shadow:0 0 0 2px color-mix(in srgb,var(--oneai-red) 24%,transparent);
-    }
+    .dot { width:5px; height:5px; border-radius:50%; background:currentColor; flex:none; box-sizing:border-box; }
     .dot.stopped,.stopped > .dot {
         background:transparent; border:1.5px solid currentColor;
     }
 
-    .status-badge { display:inline-flex; align-items:center; gap:5px; height:19px; padding:0 7px; white-space:nowrap;
-        font-size:var(--oneai-size-small); font-weight:600; line-height:1;
-        background:color-mix(in srgb,currentColor 13%,transparent);
-        border:1px solid color-mix(in srgb,currentColor 32%,transparent); border-radius:999px; flex:none; }
+    @keyframes oneai-matrix-spin {
+        0%   { opacity:1; }
+        18%  { opacity:.82; }
+        38%  { opacity:.44; }
+        62%  { opacity:.22; }
+        100% { opacity:.22; }
+    }
+    .state-spinner {
+        width:8px; height:11px; display:inline-grid;
+        grid-template-columns:repeat(2,2px); grid-template-rows:repeat(4,2px);
+        gap:1px 1.5px; align-content:center; justify-content:center; flex:none;
+    }
+    .state-spinner i {
+        display:block; width:2px; height:2px; border-radius:.4px;
+        background:currentColor; animation:oneai-matrix-spin .96s steps(8, end) infinite;
+    }
+    .state-spinner i:nth-child(1) { animation-delay:0s; }
+    .state-spinner i:nth-child(2) { animation-delay:-.84s; }
+    .state-spinner i:nth-child(4) { animation-delay:-.72s; }
+    .state-spinner i:nth-child(6) { animation-delay:-.60s; }
+    .state-spinner i:nth-child(8) { animation-delay:-.48s; }
+    .state-spinner i:nth-child(7) { animation-delay:-.36s; }
+    .state-spinner i:nth-child(5) { animation-delay:-.24s; }
+    .state-spinner i:nth-child(3) { animation-delay:-.12s; }
+    @media (prefers-reduced-motion: reduce) {
+        .state-spinner i { animation:none; opacity:.85; }
+    }
+
+    .status-badge { display:inline-flex; align-items:center; gap:5px; padding:0; white-space:nowrap;
+        font-size:var(--oneai-size-small); font-weight:600; line-height:1.2;
+        background:transparent; border:0; border-radius:0; flex:none; }
+
+    /* 全组件极细透明轨道滚动条（默认隐身、悬停显现） */
+    ::-webkit-scrollbar { width:6px; height:6px; }
+    ::-webkit-scrollbar-track,::-webkit-scrollbar-corner { background:transparent; }
+    ::-webkit-scrollbar-button { display:none; width:0; height:0; }
+    ::-webkit-scrollbar-thumb { background-color:transparent; border-radius:999px; border:1.5px solid transparent;
+        background-clip:content-box; min-height:28px; }
+    *:hover::-webkit-scrollbar-thumb { background-color:color-mix(in srgb,var(--palette-fg-subtle,currentColor) 34%,transparent); }
+    ::-webkit-scrollbar-thumb:hover { background-color:color-mix(in srgb,var(--palette-fg-subtle,currentColor) 58%,transparent); }
+    ::-webkit-scrollbar-thumb:active { background-color:color-mix(in srgb,var(--oneai-accent) 72%,transparent); }
 `;
 
 @Component({
@@ -113,7 +135,19 @@ const theme = `
         .tree-search-box input { flex:1; min-width:0; border:0; outline:0; background:transparent; color:inherit;
             font:inherit; font-size:var(--oneai-size-meta); }
 
-        .tree { overflow-x:hidden; overflow-y:auto; padding:7px 8px 12px; flex:1 1 auto }
+        .tree-wrap { position:relative; flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
+        .tree { overflow-x:hidden; overflow-y:auto; padding:7px 8px 12px; flex:1 1 auto; min-height:0; }
+        .tree::-webkit-scrollbar { display:none; }
+        .tree-scrollbar { position:absolute; top:6px; right:2px; bottom:6px; width:8px; pointer-events:none; z-index:4;
+            opacity:0; transition:opacity .18s ease; }
+        .tree-wrap:hover .tree-scrollbar.scrollable,
+        .tree-wrap.scrolling .tree-scrollbar.scrollable,
+        .tree-wrap.dragging .tree-scrollbar.scrollable { opacity:1; }
+        .tree-scrollbar-thumb { position:absolute; right:1px; top:0; width:3.5px; border-radius:999px;
+            background:color-mix(in srgb,var(--palette-fg-subtle,currentColor) 42%,transparent);
+            pointer-events:auto; cursor:pointer; transition:background-color .14s ease,width .14s ease; }
+        .tree-scrollbar-thumb:hover { width:4.5px; background:color-mix(in srgb,var(--palette-fg-subtle,currentColor) 68%,transparent); }
+        .tree-wrap.dragging .tree-scrollbar-thumb { width:4.5px; background:color-mix(in srgb,var(--oneai-accent) 78%,transparent); }
         .message { margin:10px; font-size:var(--oneai-size-body) }
         .project { margin-bottom:10px }
         .project-head,.task { display:flex; align-items:center; gap:6px; min-width:0 }
@@ -142,22 +176,28 @@ const theme = `
         .rail-project { width:34px; height:34px; min-height:34px; padding:0; border-radius:9px; color:var(--oneai-accent);
             display:grid; place-items:center; }
 
-        /* 两级清晰竖横圆角折线：项目 竖横-> 模型(CLI) 竖横-> 会话 */
-        .task-list { margin:2px 0 0 14px; padding-inline-start:13px; }
-        .cli-sessions { margin:1px 0 3px 13px; padding-inline-start:13px; }
-        .branch-node { position:relative; --node-center:14px; }
+        /* 两级连续竖横圆角折线：项目 竖横-> 模型(CLI) 竖横-> 会话（零外边距断缝、隔离行边框） */
+        .task-list { margin:0 0 0 14px; padding:2px 0 0 13px; }
+        .cli-sessions { margin:0 0 0 13px; padding:1px 0 3px 13px; }
+        .branch-node { position:relative; --node-center:14px; margin:0; }
         .branch-node::before,.branch-node::after { content:''; position:absolute; pointer-events:none; inset-inline-start:-13px; }
-        .branch-node::before { top:0; bottom:0; width:1.25px; background:var(--oneai-tree-line); }
-        .branch-node::after { top:var(--node-center); width:11px; height:1.25px; background:var(--oneai-tree-line); }
-        .branch-node:last-child::before { bottom:auto; height:calc(var(--node-center) + 1px); width:11px; background:transparent;
-            border-inline-start:1.25px solid var(--oneai-tree-line); border-bottom:1.25px solid var(--oneai-tree-line);
-            border-end-start-radius:6px; }
+        .branch-node::before { top:0; bottom:-1px; width:1.5px; background:var(--oneai-tree-line); }
+        .branch-node::after { top:var(--node-center); width:11px; height:1.5px; background:var(--oneai-tree-line); }
+        .branch-node:last-child::before { bottom:auto; height:calc(var(--node-center) + 1.5px); width:11px; background:transparent;
+            border-inline-start:1.5px solid var(--oneai-tree-line); border-bottom:1.5px solid var(--oneai-tree-line);
+            border-end-start-radius:6px; box-sizing:border-box; }
         .branch-node:last-child::after { display:none; }
+        .task-list > .branch-node:first-child::before { top:-2px; }
+        .task-list > .branch-node:first-child:last-child::before { height:calc(var(--node-center) + 3.5px); }
+        .cli-sessions > .branch-node:first-child::before { top:-1px; }
+        .cli-sessions > .branch-node:first-child:last-child::before { height:calc(var(--node-center) + 2.5px); }
 
         .cli-node-title { display:flex; width:100%; gap:7px; align-items:center; padding:3px 7px;
-            font-size:var(--oneai-size-meta); min-height:28px; border-radius:7px; }
-        .cli-node-title .cli-chevron { margin-inline-start:auto; font-size:var(--oneai-size-small); opacity:.62; }
-        .leaf { --node-center:15px; margin-bottom:2px; }
+            font-size:var(--oneai-size-meta); min-height:28px; border-radius:7px; min-width:0; }
+        .cli-node-title strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+        .cli-node-title .cli-chevron { margin-inline-start:auto; font-size:var(--oneai-size-small); opacity:.62; flex:none; }
+        .leaf { --node-center:15px; padding-bottom:2px; }
+        .leaf:last-child { padding-bottom:0; }
         .more-node { --node-center:12px; }
         .more-actions { display:flex; align-items:center; gap:2px; }
         .tree-more { min-height:24px; padding:2px 8px; font-size:var(--oneai-size-caption); color:var(--oneai-accent); }
@@ -171,14 +211,13 @@ const theme = `
         .task-row.active { background:var(--oneai-active); border-color:color-mix(in srgb,var(--oneai-accent) 36%,transparent); }
         .task-row.active .session-title { color:var(--oneai-accent); font-weight:600 }
         .task { flex:1; min-width:0; gap:7px; padding:4px 5px; text-align:start }
+        .task > .dot { margin-inline:1.5px; }
         .session-title { flex:1; min-width:0; font-size:var(--oneai-size-body) }
-        .unread-pip,.row-live-badge { flex:none; font-size:var(--oneai-size-small); font-weight:600; padding:1px 5.5px; border-radius:999px;
-            line-height:1.25; white-space:nowrap; }
-        .unread-pip { color:var(--oneai-amber); background:color-mix(in srgb,var(--oneai-amber) 14%,transparent);
+        .unread-pip { flex:none; font-size:var(--oneai-size-small); font-weight:600; padding:1px 5.5px; border-radius:999px;
+            line-height:1.25; white-space:nowrap; color:var(--oneai-amber); background:color-mix(in srgb,var(--oneai-amber) 14%,transparent);
             border:1px solid color-mix(in srgb,var(--oneai-amber) 32%,transparent); }
-        .row-live-badge { display:inline-flex; align-items:center; gap:4px;
-            background:color-mix(in srgb,currentColor 13%,transparent);
-            border:1px solid color-mix(in srgb,currentColor 32%,transparent); }
+        .row-live-badge { display:inline-flex; align-items:center; gap:4px; flex:none; font-size:var(--oneai-size-small); font-weight:600;
+            line-height:1.2; white-space:nowrap; padding:0; background:transparent; border:0; border-radius:0; }
         .task-icon { flex:none; object-fit:contain; }
         .recent-message { margin:5px 7px 1px; font-size:var(--oneai-size-caption) }
         .recent-task { width:100% }
@@ -257,9 +296,11 @@ const theme = `
             box-shadow:0 14px 36px #0007; display:flex; flex-direction:column; gap:2px; }
         .cselect-option { width:100%; padding:7px 9px; border-radius:7px; display:flex; align-items:center; justify-content:space-between; }
         .cselect-option.selected { background:var(--oneai-active); font-weight:600; }
-        .action-row { display:flex; justify-content:flex-end; gap:8px; padding-top:4px }
+        .action-row { display:flex; justify-content:flex-end; align-items:center; gap:8px; padding-top:4px }
+        .action-row .action-spacer { flex:1; }
         .action-row button { padding:5px 12px; border-radius:8px; border:1px solid var(--oneai-line);
             background:var(--palette-control,transparent); }
+        .action-row button:disabled { opacity:.55; cursor:not-allowed; }
         .primary { color:var(--oneai-accent); background:var(--oneai-active)!important;
             border-color:color-mix(in srgb,var(--oneai-accent) 45%,var(--oneai-line))!important; font-weight:600; }
         .error { margin:0; overflow-wrap:anywhere }
@@ -288,14 +329,16 @@ const theme = `
                         [value]="treeQuery" (input)="treeQuery = $any($event.target).value">
                 </div>
             </div>
-            <div class="tree">
+            <div #treeWrap class="tree-wrap">
+            <div #treeEl class="tree">
                 <p *ngIf="!small && !workspace.projects.length" class="message quiet">{{ i18n.text('添加项目后，可从目录启动 AI CLI。', 'Add a project folder to launch AI CLIs from its directory.') }}</p>
-                <section class="project" *ngFor="let project of filteredProjects; trackBy: byId">
+                <section class="project" *ngFor="let project of filteredProjects; let projectIndex = index; trackBy: byId">
                     <div class="project-head" (contextmenu)="openActions($event, project)">
-                        <button type="button" *ngIf="!small" class="project-name" (click)="toggle(project)" (keydown.shift.f10)="openActions($event, project)"
-                            aria-haspopup="true" [attr.aria-expanded]="!workspace.folded.has(project.id)" [title]="project.name + ' · ' + environment(project) + ' · ' + project.directory">
-                            <i class="fas project-chevron" [class.fa-angle-right]="workspace.folded.has(project.id)" [class.fa-angle-down]="!workspace.folded.has(project.id)" aria-hidden="true"></i>
-                            <svg class="folder-mark" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" aria-hidden="true"><path d="M2 12.7V4a1 1 0 0 1 1-1h3l1.6 1.8H13a1 1 0 0 1 1 1v1M2 13h10.5a.8.8 0 0 0 .76-.55L15 8.1a.6.6 0 0 0-.56-.8H5.2a1 1 0 0 0-.9.58L2 13Z"/></svg>
+                        <button type="button" *ngIf="!small" class="project-name" (click)="toggle(project, projectIndex)" (keydown.shift.f10)="openActions($event, project)"
+                            aria-haspopup="true" [attr.aria-expanded]="!isProjectFolded(project, projectIndex)" [title]="project.name + ' · ' + environment(project) + ' · ' + project.directory">
+                            <i class="fas project-chevron" [class.fa-angle-right]="isProjectFolded(project, projectIndex)" [class.fa-angle-down]="!isProjectFolded(project, projectIndex)" aria-hidden="true"></i>
+                            <svg *ngIf="isProjectFolded(project, projectIndex); else openFolderIcon" class="folder-mark" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.2A1.2 1.2 0 0 1 3.2 3h3l1.6 1.7h5A1.2 1.2 0 0 1 14 5.9v5.9a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4.2Z"/></svg>
+                            <ng-template #openFolderIcon><svg class="folder-mark" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" aria-hidden="true"><path d="M2 12.7V4a1 1 0 0 1 1-1h3l1.6 1.8H13a1 1 0 0 1 1 1v1M2 13h10.5a.8.8 0 0 0 .76-.55L15 8.1a.6.6 0 0 0-.56-.8H5.2a1 1 0 0 0-.9.58L2 13Z"/></svg></ng-template>
                             <span class="project-identity">
                                 <span class="project-title ellipsis">{{ project.name }}</span>
                                 <span class="runtime-badge" [class.windows]="!project.distro" [title]="project.distro ? 'WSL · ' + project.distro : 'PowerShell 7'" [attr.aria-label]="project.distro ? 'WSL · ' + project.distro : 'Windows'">
@@ -317,9 +360,9 @@ const theme = `
                         <button type="button" *ngIf="small" class="rail-project" [title]="project.name" [attr.aria-label]="project.name + i18n.text(' 项目操作', ' project actions')"
                             aria-haspopup="true" (click)="openActions($event, project)"><i class="fas fa-folder" aria-hidden="true"></i></button>
                     </div>
-                    <div class="task-list" *ngIf="!small && !workspace.folded.has(project.id)">
-                        <div *ngFor="let group of groupsFor(project); trackBy: byId" class="cli-node branch-node">
-                            <button type="button" class="cli-node-title" [attr.aria-expanded]="!foldedGroups.has(group.id)" (click)="toggleGroup(group.id)"
+                    <div class="task-list" *ngIf="!small && !isProjectFolded(project, projectIndex)">
+                        <div *ngFor="let group of groupsFor(project); let groupIndex = index; trackBy: byId" class="cli-node branch-node">
+                            <button type="button" class="cli-node-title" [attr.aria-expanded]="!isGroupFolded(group.id, groupIndex, projectIndex)" (click)="toggleGroup(group.id, groupIndex, projectIndex)"
                                 (contextmenu)="openActions($event, project, undefined, group)" (keydown.shift.f10)="openActions($event, project, undefined, group)"
                                 aria-haspopup="true" [title]="group.label ? group.name + ' · ' + group.label : group.name">
                                 <img class="task-icon" width="15" height="15" [src]="group.icon" [alt]="group.name">
@@ -327,35 +370,38 @@ const theme = `
                                 <small *ngIf="group.label" class="status-badge" [ngClass]="group.status">
                                     <span class="dot" [ngClass]="group.status" aria-hidden="true"></span>{{ group.label }}
                                 </small>
-                                <i class="fas cli-chevron" [class.fa-angle-right]="foldedGroups.has(group.id)" [class.fa-angle-down]="!foldedGroups.has(group.id)" aria-hidden="true"></i>
+                                <i class="fas cli-chevron" [class.fa-angle-right]="isGroupFolded(group.id, groupIndex, projectIndex)" [class.fa-angle-down]="!isGroupFolded(group.id, groupIndex, projectIndex)" aria-hidden="true"></i>
                             </button>
-                            <div *ngIf="!foldedGroups.has(group.id)" class="cli-sessions">
-                                <div *ngFor="let row of group.rows; trackBy: byId" class="task-row branch-node leaf" [class.active]="row.task && workspace.selected === row.task"
-                                    [class.opened]="row.task?.status === 'running' || row.task?.status === 'starting'"
-                                    (contextmenu)="openActions($event, project, row.task || row.entry)" (keydown.shift.f10)="openActions($event, project, row.task || row.entry)">
-                                    <button type="button" class="task" [class.recent-task]="row.entry" aria-haspopup="true"
-                                        [disabled]="!!row.entry && restoringHistory" [attr.aria-current]="row.task && workspace.selected === row.task ? 'true' : null"
-                                        (click)="$event.detail === 0 && openSessionRow(project, row.task || row.entry)" (dblclick)="openSessionRow(project, row.task || row.entry)"
-                                        [title]="row.task ? sessionTitle(row.task) : row.title">
-                                        <span class="dot" [ngClass]="row.task ? statusDisplay(row.task) : 'stopped'" aria-hidden="true"></span>
-                                        <span class="session-title ellipsis">{{ row.title }}</span>
-                                        <span *ngIf="row.task && isLiveRow(row.task)" class="row-live-badge" [ngClass]="statusDisplay(row.task)">
-                                            {{ taskStatusLabel(row.task) }}
+                            <div *ngIf="!isGroupFolded(group.id, groupIndex, projectIndex)" class="cli-sessions">
+                                <div *ngFor="let row of group.rows; trackBy: byId" class="branch-node leaf">
+                                    <div class="task-row" [class.active]="row.task && workspace.selected === row.task"
+                                        [class.opened]="row.task?.status === 'running' || row.task?.status === 'starting'"
+                                        (contextmenu)="openActions($event, project, row.task || row.entry)" (keydown.shift.f10)="openActions($event, project, row.task || row.entry)">
+                                        <button type="button" class="task" [class.recent-task]="row.entry" aria-haspopup="true"
+                                            [disabled]="!!row.entry && restoringHistory" [attr.aria-current]="row.task && workspace.selected === row.task ? 'true' : null"
+                                            (click)="$event.detail === 0 && openSessionRow(project, row.task || row.entry)" (dblclick)="openSessionRow(project, row.task || row.entry)"
+                                            [title]="row.task ? sessionTitle(row.task) : row.title">
+                                            <span *ngIf="isRunningRow(row.task); else staticRowDot" class="state-spinner" [ngClass]="statusDisplay(row.task!)" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                                            <ng-template #staticRowDot><span class="dot" [ngClass]="row.task ? statusDisplay(row.task) : 'stopped'" aria-hidden="true"></span></ng-template>
+                                            <span class="session-title ellipsis">{{ row.title }}</span>
+                                            <span *ngIf="row.task && isLiveRow(row.task)" class="row-live-badge" [ngClass]="statusDisplay(row.task)">
+                                                {{ taskStatusLabel(row.task) }}
+                                            </span>
+                                            <span *ngIf="row.task?.unread && !isLiveRow(row.task)" class="unread-pip">{{ i18n.text('新输出', 'New') }}</span>
+                                            <time *ngIf="!row.task?.unread && !isLiveRow(row.task) && row.time" class="recent-date quiet" [attr.datetime]="row.time | date:'yyyy-MM-ddTHH:mm:ssZZ'"
+                                                [title]="row.time | date:'yyyy-MM-dd HH:mm'">{{ row.time | date:row.dateFormat }}</time>
+                                        </button>
+                                        <span class="row-hover-actions" *ngIf="group.executable">
+                                            <button type="button" class="tiny-action" [title]="i18n.text('查看该会话用量统计', 'View session usage')" [attr.aria-label]="i18n.text('查看用量统计', 'View usage')"
+                                                (click)="openQuickPanel($event, 'usage', row.task || row.entry)">
+                                                <i class="fas fa-chart-bar" aria-hidden="true"></i>
+                                            </button>
+                                            <button type="button" class="tiny-action" [title]="i18n.text('查看历史提示词', 'View prompt history')" [attr.aria-label]="i18n.text('查看历史提示词', 'View prompt history')"
+                                                (click)="openQuickPanel($event, 'history', row.task || row.entry)">
+                                                <i class="fas fa-history" aria-hidden="true"></i>
+                                            </button>
                                         </span>
-                                        <span *ngIf="row.task?.unread && !isLiveRow(row.task)" class="unread-pip">{{ i18n.text('新输出', 'New') }}</span>
-                                        <time *ngIf="!row.task?.unread && !isLiveRow(row.task) && row.time" class="recent-date quiet" [attr.datetime]="row.time | date:'yyyy-MM-ddTHH:mm:ssZZ'"
-                                            [title]="row.time | date:'yyyy-MM-dd HH:mm'">{{ row.time | date:row.dateFormat }}</time>
-                                    </button>
-                                    <span class="row-hover-actions" *ngIf="group.executable">
-                                        <button type="button" class="tiny-action" [title]="i18n.text('查看该会话用量统计', 'View session usage')" [attr.aria-label]="i18n.text('查看用量统计', 'View usage')"
-                                            (click)="openQuickPanel($event, 'usage', row.task || row.entry)">
-                                            <i class="fas fa-chart-bar" aria-hidden="true"></i>
-                                        </button>
-                                        <button type="button" class="tiny-action" [title]="i18n.text('查看历史提示词', 'View prompt history')" [attr.aria-label]="i18n.text('查看历史提示词', 'View prompt history')"
-                                            (click)="openQuickPanel($event, 'history', row.task || row.entry)">
-                                            <i class="fas fa-history" aria-hidden="true"></i>
-                                        </button>
-                                    </span>
+                                    </div>
                                 </div>
                                 <div *ngIf="group.more || group.canCollapse" class="branch-node more-node">
                                     <div class="more-actions">
@@ -369,6 +415,10 @@ const theme = `
                         <p *ngIf="historyErrorProject === project.id" role="alert" class="recent-message error">{{ i18n.text('无法恢复会话，请检查原目录和运行环境。', 'Unable to restore session. Check directory and runtime environment.') }}</p>
                     </div>
                 </section>
+            </div>
+            <div #treeScrollbar class="tree-scrollbar" aria-hidden="true">
+                <div #treeScrollThumb class="tree-scrollbar-thumb"></div>
+            </div>
             </div>
             <p *ngIf="folderError && !small" class="folder-error error" role="alert">{{ folderError }}</p>
             <footer>
@@ -433,6 +483,12 @@ const theme = `
                 <button *ngIf="actionProject" type="button" (click)="refreshProjectHistoryFromAction()">
                     <i class="fas fa-sync-alt" aria-hidden="true"></i>{{ i18n.text('刷新历史会话', 'Refresh Session History') }}
                 </button>
+                <button *ngIf="actionProject" type="button" (click)="viewProjectUsageFromAction()">
+                    <i class="fas fa-chart-bar" aria-hidden="true"></i>{{ i18n.text('查看项目全部用量', 'View Project Usage') }}
+                </button>
+                <button *ngIf="actionProject" type="button" (click)="openProjectShellFromAction()">
+                    <i class="fas fa-terminal" aria-hidden="true"></i>{{ actionProject.distro ? i18n.text('打开 WSL 控制台', 'Open WSL Shell') : i18n.text('打开 PowerShell 7 控制台', 'Open PowerShell 7 Shell') }}
+                </button>
                 <button *ngIf="actionProject" type="button" (click)="openProjectFolderFromAction()">
                     <i class="fas fa-folder-open" aria-hidden="true"></i>{{ i18n.text('打开项目文件夹', 'Open Project Folder') }}
                 </button>
@@ -441,6 +497,7 @@ const theme = `
                 </button>
             </ng-container>
             <button *ngIf="actionSession" type="button" (click)="openSessionAction()"><i class="fas fa-play" aria-hidden="true"></i>{{ i18n.text('打开会话', 'Open Session') }}</button>
+            <button *ngIf="actionSession" type="button" (click)="openRenameAction()"><i class="fas fa-pen" aria-hidden="true"></i>{{ i18n.text('重命名会话', 'Rename Session') }}</button>
             <button *ngIf="canViewPrompts" type="button" class="view-usage" (click)="viewUsage()"><i class="fas fa-chart-bar" aria-hidden="true"></i>{{ i18n.text('查看用量统计', 'View Usage Analytics') }}</button>
             <button *ngIf="canViewPrompts" type="button" class="view-prompts" (click)="viewPrompts()"><i class="fas fa-history" aria-hidden="true"></i>{{ i18n.text('查看历史提示词', 'View Prompt History') }}</button>
             <button *ngIf="!actionGroup" type="button" class="remove-item" (click)="removeAction()"><i class="fas fa-minus-circle" aria-hidden="true"></i>{{ actionSession ? i18n.text('从工作台移除会话', 'Remove Session from Workbench') : i18n.text('从工作台移除项目', 'Remove Project from Workbench') }}</button>
@@ -471,19 +528,55 @@ const theme = `
                 <div class="action-row"><button type="button" (click)="taskDialog.close()">{{ i18n.text('取消', 'Cancel') }}</button><button class="primary" type="submit">{{ i18n.text('启动', 'Launch') }}</button></div>
             </form>
         </dialog>
+        <dialog #renameDialog class="add-project-dialog" [attr.aria-label]="i18n.text('重命名会话', 'Rename Session')" (click)="dismissRenameDialog($event)" (close)="onRenameDialogClose()">
+            <form (submit)="saveRename($event)">
+                <div class="modal-head">
+                    <div class="modal-title-group">
+                        <h2>{{ i18n.text('重命名会话', 'Rename Session') }}</h2>
+                        <span *ngIf="renameSubtitle" class="quiet ellipsis">{{ renameSubtitle }}</span>
+                    </div>
+                    <button type="button" class="dialog-close" [attr.aria-label]="i18n.text('关闭', 'Close')" (click)="renameDialog.close()">×</button>
+                </div>
+                <div class="field-group">
+                    <label class="field-label" for="oneai-session-rename">{{ i18n.text('会话名称', 'Session Name') }}</label>
+                    <input #renameInput id="oneai-session-rename" type="text" required maxlength="120" [value]="renameValue"
+                        (input)="renameValue = $any($event.target).value" [placeholder]="i18n.text('输入新的会话名称', 'Enter a new session name')">
+                    <p class="dir-hint">{{ i18n.text('仅在工作台与 Tabby 标签页生效，不修改底层 AI CLI 原始会话文件。', 'Applies to the Workbench and Tabby tab title without modifying native CLI session files.') }}</p>
+                </div>
+                <p *ngIf="renameError" class="error" role="alert">{{ renameError }}</p>
+                <div class="action-row">
+                    <button *ngIf="renameCanReset" type="button" (click)="resetRename()">{{ i18n.text('恢复默认名称', 'Reset Name') }}</button>
+                    <span *ngIf="renameCanReset" class="action-spacer"></span>
+                    <button type="button" (click)="renameDialog.close()">{{ i18n.text('取消', 'Cancel') }}</button>
+                    <button class="primary" type="submit" [disabled]="!renameValue.trim()">{{ i18n.text('保存', 'Save') }}</button>
+                </div>
+            </form>
+        </dialog>
     `,
 })
-export class ProjectsComponent implements OnInit, OnDestroy {
+export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
     @Input() standalone = false;
+    @ViewChild('treeWrap') treeWrap?: ElementRef<HTMLDivElement>;
+    @ViewChild('treeEl') treeEl?: ElementRef<HTMLDivElement>;
+    @ViewChild('treeScrollbar') treeScrollbar?: ElementRef<HTMLDivElement>;
+    @ViewChild('treeScrollThumb') treeScrollThumb?: ElementRef<HTMLDivElement>;
     @ViewChild('projectDialog', { static: true }) projectDialog!: ElementRef<HTMLDialogElement>;
     @ViewChild('taskDialog', { static: true }) taskDialog!: ElementRef<HTMLDialogElement>;
+    @ViewChild('renameDialog', { static: true }) renameDialog!: ElementRef<HTMLDialogElement>;
     @ViewChild('actionsMenu', { static: true }) actionsMenu!: ElementRef<HTMLElement>;
     @ViewChild('addButton', { static: true }) addButton!: ElementRef<HTMLElement>;
     @ViewChild('projectDirectory') projectDirectoryInput?: ElementRef<HTMLInputElement>;
+    @ViewChild('renameInput') renameInput?: ElementRef<HTMLInputElement>;
     actionSession?: Task | HistoryEntry;
     actionGroup?: { executable?: string; name: string };
     private actionProject?: Project;
     private actionAnchor?: HTMLElement;
+    private renameTarget?: Task | HistoryEntry;
+    private renameProject?: Project;
+    renameValue = '';
+    renameSubtitle = '';
+    renameCanReset = false;
+    renameError = '';
     width = this.initialWidth();
     treeQuery = '';
     cliOptions: typeof supportedCli = [];
@@ -497,7 +590,7 @@ export class ProjectsComponent implements OnInit, OnDestroy {
     pickingDirectory = false;
     restoringHistory = false;
     historyErrorProject?: string;
-    readonly foldedGroups = new Set<string>();
+    private readonly groupFoldOverride = new Map<string, boolean>();
     private readonly visibleSessions = new Map<string, number>();
     folderError = '';
     projectDistros: string[] = [];
@@ -509,6 +602,10 @@ export class ProjectsComponent implements OnInit, OnDestroy {
     readonly environment = environment;
     readonly statusDisplay = statusDisplay;
     readonly taskStatusLabel = taskStatusLabel;
+    isRunningTask(task: Task): boolean {
+        const state = statusDisplay(task);
+        return state === 'working' || state === 'running';
+    }
     readonly byId = (_: number, item: { id: string }) => item.id;
     readonly byExec = (_: number, item: { executable: string }) => item.executable;
     readonly byValue = (_: number, value: string) => value;
@@ -516,20 +613,114 @@ export class ProjectsComponent implements OnInit, OnDestroy {
     readonly version = pluginVersion;
     readonly cliBrand = cliBrand;
     private langSubscription?: Subscription;
+    private treeScrollDispose?: () => void;
 
     constructor(
         @Inject(WorkspaceService) readonly workspace: WorkspaceService,
         @Inject(WorkbenchNavigation) readonly navigation: WorkbenchNavigation,
         @Inject(WorkbenchI18n) readonly i18n: WorkbenchI18n,
         @Inject(ChangeDetectorRef) private readonly cdr: ChangeDetectorRef,
+        @Inject(NgZone) private readonly zone: NgZone,
     ) {}
 
     ngOnInit(): void {
         this.langSubscription = this.i18n.changed$.subscribe(() => this.cdr.markForCheck());
     }
 
+    ngAfterViewInit(): void {
+        this.setupTreeScrollbar();
+    }
+
     ngOnDestroy(): void {
         this.langSubscription?.unsubscribe();
+        this.treeScrollDispose?.();
+        this.treeScrollDispose = undefined;
+    }
+
+    private setupTreeScrollbar(): void {
+        const wrap = this.treeWrap?.nativeElement;
+        const tree = this.treeEl?.nativeElement;
+        const track = this.treeScrollbar?.nativeElement;
+        const thumb = this.treeScrollThumb?.nativeElement;
+        if (!wrap || !tree || !track || !thumb) return;
+        this.zone.runOutsideAngular(() => {
+            let hideTimer: ReturnType<typeof setTimeout> | undefined;
+            let rafId: number | undefined;
+            let activeMove: ((event: PointerEvent) => void) | undefined;
+            let activeUp: (() => void) | undefined;
+
+            const sync = () => {
+                rafId = undefined;
+                const viewH = tree.clientHeight;
+                const totalH = tree.scrollHeight;
+                const maxScroll = totalH - viewH;
+                if (maxScroll <= 1) {
+                    track.classList.remove('scrollable');
+                    return;
+                }
+                track.classList.add('scrollable');
+                const trackH = Math.max(40, track.clientHeight || (viewH - 12));
+                const proportional = Math.round((viewH / totalH) * trackH);
+                const thumbH = Math.max(28, Math.min(56, proportional));
+                const ratio = tree.scrollTop / maxScroll;
+                const thumbTop = Math.round(ratio * (trackH - thumbH));
+                thumb.style.height = `${thumbH}px`;
+                thumb.style.transform = `translateY(${thumbTop}px)`;
+            };
+            const scheduleSync = () => {
+                if (rafId === undefined) rafId = requestAnimationFrame(sync);
+            };
+            const onScroll = () => {
+                sync();
+                wrap.classList.add('scrolling');
+                if (hideTimer) clearTimeout(hideTimer);
+                hideTimer = setTimeout(() => wrap.classList.remove('scrolling'), 750);
+            };
+            const onPointerDown = (event: PointerEvent) => {
+                if (event.button !== 0) return;
+                event.preventDefault();
+                const startY = event.clientY;
+                const startScroll = tree.scrollTop;
+                const maxScroll = tree.scrollHeight - tree.clientHeight;
+                const trackH = Math.max(40, track.clientHeight);
+                const thumbH = thumb.offsetHeight || 40;
+                const travel = Math.max(1, trackH - thumbH);
+                wrap.classList.add('dragging');
+                const cleanupDrag = () => {
+                    wrap.classList.remove('dragging');
+                    if (activeMove) window.removeEventListener('pointermove', activeMove);
+                    if (activeUp) window.removeEventListener('pointerup', activeUp);
+                    activeMove = undefined;
+                    activeUp = undefined;
+                };
+                activeMove = (ev: PointerEvent) => {
+                    const dy = ev.clientY - startY;
+                    tree.scrollTop = Math.max(0, Math.min(maxScroll, startScroll + (dy / travel) * maxScroll));
+                };
+                activeUp = cleanupDrag;
+                window.addEventListener('pointermove', activeMove);
+                window.addEventListener('pointerup', activeUp);
+            };
+
+            tree.addEventListener('scroll', onScroll, { passive: true });
+            thumb.addEventListener('pointerdown', onPointerDown);
+            const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleSync) : undefined;
+            resizeObserver?.observe(tree);
+            const mutationObserver = typeof MutationObserver !== 'undefined' ? new MutationObserver(scheduleSync) : undefined;
+            mutationObserver?.observe(tree, { childList: true, subtree: true });
+            scheduleSync();
+
+            this.treeScrollDispose = () => {
+                tree.removeEventListener('scroll', onScroll);
+                thumb.removeEventListener('pointerdown', onPointerDown);
+                if (activeMove) window.removeEventListener('pointermove', activeMove);
+                if (activeUp) window.removeEventListener('pointerup', activeUp);
+                if (hideTimer) clearTimeout(hideTimer);
+                if (rafId !== undefined) cancelAnimationFrame(rafId);
+                resizeObserver?.disconnect();
+                mutationObserver?.disconnect();
+            };
+        });
     }
 
     @HostListener('document:click')
@@ -605,7 +796,7 @@ export class ProjectsComponent implements OnInit, OnDestroy {
         };
         for (const task of this.workspace.tasksFor(project)) groupFor(task.executable).tasks.push(task);
         for (const entry of this.workspace.recentFor(project) ?? []) groupFor(entry.cli?.executable ?? 'codex').history.push(entry);
-        const priority = ['working', 'waiting', 'error', 'failed', 'starting', 'ready', 'online'];
+        const priority = ['working', 'waiting', 'error', 'failed', 'starting', 'ready', 'online', 'dormant'];
         const computed = [...groups.values()].map(group => {
             const task = priority.map(status => group.tasks.find(item => statusDisplay(item) === status)).find(Boolean);
             const allRows: { id: string; title: string; time: number; task?: Task; entry?: HistoryEntry }[] = [];
@@ -650,8 +841,15 @@ export class ProjectsComponent implements OnInit, OnDestroy {
         return [task.name, taskStatusLabel(task), task.unread ? 'Unread' : '', task.error || task.detail?.summary].filter(Boolean).join(' · ');
     }
 
-    toggleGroup(id: string): void {
-        if (!this.foldedGroups.delete(id)) this.foldedGroups.add(id);
+    isGroupFolded(id: string, index: number, projectIndex = 1): boolean {
+        const override = this.groupFoldOverride.get(id);
+        if (override !== undefined) return override;
+        if (this.treeQuery.trim()) return false;
+        return index >= (projectIndex === 0 ? 2 : 1);
+    }
+
+    toggleGroup(id: string, index: number, projectIndex = 1): void {
+        this.groupFoldOverride.set(id, !this.isGroupFolded(id, index, projectIndex));
     }
 
     async resumeRecent(entry: HistoryEntry, project: Project): Promise<void> {
@@ -672,6 +870,12 @@ export class ProjectsComponent implements OnInit, OnDestroy {
         if (!task) return false;
         const state = statusDisplay(task);
         return state === 'working' || state === 'waiting' || state === 'starting' || state === 'running';
+    }
+
+    isRunningRow(task?: Task): boolean {
+        if (!task) return false;
+        const state = statusDisplay(task);
+        return state === 'working' || state === 'running';
     }
 
     openSessionRow(project: Project, session?: Task | HistoryEntry): void {
@@ -882,6 +1086,26 @@ export class ProjectsComponent implements OnInit, OnDestroy {
         void this.workspace.refreshProjectHistory(project);
     }
 
+    viewProjectUsageFromAction(): void {
+        const project = this.actionProject;
+        if (!project) return;
+        this.actionsMenu.nativeElement.hidePopover();
+        this.navigation.open('usage', undefined, project);
+    }
+
+    async openProjectShellFromAction(): Promise<void> {
+        const project = this.actionProject;
+        if (!project) return;
+        this.actionsMenu.nativeElement.hidePopover();
+        this.folderError = '';
+        try {
+            await this.workspace.openProjectShell(project);
+        } catch (error) {
+            this.folderError = error instanceof Error ? error.message.split('\n')[0] : this.i18n.text('无法打开 Shell 控制台。', 'Unable to open shell console.');
+            this.cdr.markForCheck();
+        }
+    }
+
     async openProjectFolderFromAction(): Promise<void> {
         const project = this.actionProject;
         if (!project) return;
@@ -900,6 +1124,62 @@ export class ProjectsComponent implements OnInit, OnDestroy {
         this.actionsMenu.nativeElement.hidePopover();
         if ('scope' in this.actionSession) void this.resumeRecent(this.actionSession, this.actionProject);
         else this.activateSession(this.actionSession);
+    }
+
+    openRenameAction(): void {
+        if (!this.actionProject || !this.actionSession) return;
+        const dialog = this.renameDialog.nativeElement;
+        if (this.actionsMenu.nativeElement.matches(':popover-open')) this.actionsMenu.nativeElement.hidePopover();
+        this.renameProject = this.actionProject;
+        this.renameTarget = this.actionSession;
+        this.renameValue = 'name' in this.actionSession ? this.actionSession.name : this.actionSession.title;
+        const exec = 'executable' in this.actionSession ? this.actionSession.executable : (this.actionSession.cli?.executable ?? 'codex');
+        const cliName = cliBrand(exec)?.name ?? exec;
+        this.renameSubtitle = `${cliName} · ${this.actionProject.name}`;
+        this.renameCanReset = this.workspace.hasCustomSessionTitle(this.actionSession);
+        this.renameError = '';
+        if (!dialog.isConnected) return;
+        try { if (!dialog.open) dialog.showModal(); } catch { return; }
+        setTimeout(() => {
+            const input = this.renameInput?.nativeElement;
+            if (!input) return;
+            input.focus();
+            input.select();
+        });
+    }
+
+    saveRename(event: SubmitEvent): void {
+        event.preventDefault();
+        if (!this.renameProject || !this.renameTarget) return;
+        const next = this.renameValue.trim();
+        if (!next) return;
+        try {
+            if (this.workspace.renameSession(this.renameProject, this.renameTarget, next)) {
+                this.renameDialog.nativeElement.close();
+            }
+        } catch {
+            this.renameError = this.i18n.text('无法保存会话名称。', 'Unable to save session name.');
+        }
+    }
+
+    resetRename(): void {
+        if (!this.renameProject || !this.renameTarget) return;
+        try {
+            this.workspace.resetSessionTitle(this.renameProject, this.renameTarget);
+            this.renameDialog.nativeElement.close();
+        } catch {
+            this.renameError = this.i18n.text('无法恢复默认名称。', 'Unable to reset session name.');
+        }
+    }
+
+    dismissRenameDialog(event: MouseEvent): void {
+        if (event.target === this.renameDialog.nativeElement) this.renameDialog.nativeElement.close();
+    }
+
+    onRenameDialogClose(): void {
+        this.renameTarget = undefined;
+        this.renameProject = undefined;
+        this.renameError = '';
     }
 
     removeAction(): void {
@@ -983,9 +1263,21 @@ export class ProjectsComponent implements OnInit, OnDestroy {
         void this.workspace.createTask(project, name.trim() || 'Codex', { executable: 'codex', args: [] }, codex);
     }
 
-    toggle(project: Project): void {
-        const folded = this.workspace.folded;
-        if (!folded.delete(project.id)) folded.add(project.id);
+    isProjectFolded(project: Project, index: number): boolean {
+        if (this.treeQuery.trim()) return false;
+        if (this.workspace.folded.has(project.id)) return true;
+        if (this.workspace.unfolded.has(project.id)) return false;
+        return index >= 3;
+    }
+
+    toggle(project: Project, index: number): void {
+        if (this.isProjectFolded(project, index)) {
+            this.workspace.folded.delete(project.id);
+            this.workspace.unfolded.add(project.id);
+        } else {
+            this.workspace.unfolded.delete(project.id);
+            this.workspace.folded.add(project.id);
+        }
     }
 
     beginResize(event: PointerEvent): void {
@@ -1018,7 +1310,8 @@ export class ProjectsComponent implements OnInit, OnDestroy {
 @Component({
     selector: 'oneai-status',
     styles: [theme, `
-        :host { display:block; flex:none; min-width:0; background:var(--oneai-surface); container-type:inline-size }
+        :host { display:block; flex:none; min-width:0; background:var(--oneai-surface) }
+        .bar-wrap { container-type:inline-size; min-width:0 }
         .bar { display:flex; align-items:center; padding:5px 12px; gap:8px; min-height:38px; border-bottom:1px solid var(--oneai-line); min-width:0 }
         .icon { color:var(--oneai-accent) }
         strong { font-weight:600 }
@@ -1041,6 +1334,10 @@ export class ProjectsComponent implements OnInit, OnDestroy {
         button.metric-pill { min-height:26px; }
         button.metric-pill:hover { border-color:color-mix(in srgb,var(--oneai-accent) 52%,var(--oneai-line));
             background:var(--palette-hover,color-mix(in srgb,currentColor 8%,transparent)); }
+        button.metric-pill.quota[aria-expanded="true"] { border-color:var(--oneai-accent);
+            background:var(--oneai-active); }
+        .pool-tag { font-size:9.5px; font-weight:700; padding:1px 4.5px; border-radius:4px; line-height:1.1;
+            color:var(--oneai-accent); background:color-mix(in srgb,var(--oneai-accent) 16%,transparent); }
         .metric-label,.reset-in { color:inherit; opacity:.66; font-size:var(--oneai-size-small); }
         .metric-sep { opacity:.35; }
         .metric-pill strong { font-weight:600; }
@@ -1059,6 +1356,62 @@ export class ProjectsComponent implements OnInit, OnDestroy {
         .metrics .action-btn { width:26px; height:26px; min-height:26px; padding:0; border-radius:7px; color:var(--oneai-accent);
             display:grid; place-items:center; }
 
+        /* 顶部额度与上下文摘要悬浮小弹窗 */
+        .quota-popover { position:fixed; z-index:110; width:min(368px,calc(100vw - 24px)); border-radius:12px;
+            background-color:var(--oneai-opaque-base,light-dark(#f4f7fb,#1c1e2a));
+            background-image:linear-gradient(var(--oneai-surface),var(--oneai-surface));
+            border:1px solid var(--palette-line-strong,var(--oneai-line));
+            box-shadow:0 18px 48px #0008, 0 0 0 1px color-mix(in srgb,currentColor 4%,transparent);
+            color:inherit; font-family:var(--oneai-interface-font,inherit); overflow:hidden; }
+        .qp-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 13px;
+            border-bottom:1px solid var(--oneai-line); background:var(--palette-panel,color-mix(in srgb,currentColor 3%,transparent)); }
+        .qp-title { display:flex; align-items:center; gap:7px; min-width:0; }
+        .qp-title strong { font-size:var(--oneai-size-body); font-weight:600; white-space:nowrap; }
+        .qp-meta { font-size:var(--oneai-size-small); opacity:.68; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .qp-head-actions { display:flex; align-items:center; gap:4px; flex:none; }
+        .qp-icon-btn { width:24px; height:24px; min-height:24px; padding:0; border-radius:6px; display:grid; place-items:center;
+            color:var(--palette-fg-subtle,inherit); border:1px solid transparent; }
+        .qp-icon-btn:hover:not(:disabled) { color:var(--oneai-accent); border-color:var(--oneai-line);
+            background:var(--palette-hover,color-mix(in srgb,currentColor 8%,transparent)); }
+        .qp-body { padding:11px 13px; display:grid; gap:10px; max-height:min(72vh,520px); overflow-y:auto; }
+        .qp-section { display:grid; gap:6px; padding:9px 10px; border-radius:9px;
+            background:var(--palette-elevated,color-mix(in srgb,currentColor 4%,transparent));
+            border:1px solid var(--oneai-line); }
+        .qp-section-head { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:var(--oneai-size-caption); }
+        .qp-section-head strong { font-weight:600; display:inline-flex; align-items:center; gap:6px; }
+        .qp-badge { font-size:9.5px; font-weight:600; padding:1px 5px; border-radius:999px;
+            color:var(--oneai-accent); background:color-mix(in srgb,var(--oneai-accent) 16%,transparent);
+            border:1px solid color-mix(in srgb,var(--oneai-accent) 34%,transparent); }
+        .qp-window { display:grid; gap:4px; }
+        .qp-window-top { display:flex; align-items:baseline; justify-content:space-between; gap:8px;
+            font:var(--oneai-size-caption) var(--oneai-mono-font,Consolas,monospace); font-variant-numeric:tabular-nums; }
+        .qp-window-left { display:inline-flex; align-items:center; gap:6px; }
+        .qp-window-label { opacity:.72; }
+        .qp-window-reset { font-size:var(--oneai-size-small); opacity:.68; white-space:nowrap; }
+        .qp-bar { height:5px; border-radius:999px; background:color-mix(in srgb,currentColor 13%,transparent); overflow:hidden; }
+        .qp-bar-fill { display:block; height:100%; border-radius:999px; transition:width .24s ease; }
+        .qp-bar-fill.running { background:var(--oneai-green); }
+        .qp-bar-fill.starting { background:var(--oneai-amber); }
+        .qp-bar-fill.failed { background:var(--oneai-red); }
+        .qp-bar-fill.quiet { background:var(--palette-fg-faint,currentColor); opacity:.45; }
+        .qp-bar-fill.ctx { background:var(--oneai-accent); }
+        .qp-bar-fill.ctx.warn { background:var(--oneai-amber); }
+        .qp-bar-fill.ctx.danger { background:var(--oneai-red); }
+        .qp-kv-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 10px; }
+        .qp-kv { display:grid; gap:1px; min-width:0; }
+        .qp-kv span { font-size:var(--oneai-size-small); opacity:.66; }
+        .qp-kv strong { font:600 var(--oneai-size-caption) var(--oneai-mono-font,Consolas,monospace); font-variant-numeric:tabular-nums;
+            overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .qp-foot { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 13px;
+            border-top:1px solid var(--oneai-line); background:var(--palette-panel,color-mix(in srgb,currentColor 3%,transparent)); }
+        .qp-foot-msg { font-size:var(--oneai-size-small); opacity:.72; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .qp-foot-btn { padding:3px 9px; min-height:24px; border-radius:6px; font-size:var(--oneai-size-caption); font-weight:600;
+            color:var(--oneai-accent); border:1px solid color-mix(in srgb,var(--oneai-accent) 42%,var(--oneai-line));
+            background:color-mix(in srgb,var(--oneai-accent) 12%,transparent); flex:none; }
+        .qp-foot-btn:hover { background:color-mix(in srgb,var(--oneai-accent) 22%,transparent); }
+        @keyframes qp-spin { from { transform:rotate(0deg); } to { transform:rotate(360deg); } }
+        .qp-spinning { animation:qp-spin .85s linear infinite; }
+
         @container (max-width:74em) { .origin-project,.origin-sep { display:none } }
         @container (max-width:63em) { .metrics .reset-in, .cli-name b { display:none } }
         @container (max-width:46em) { .metrics .model-group, .session-origin { display:none } }
@@ -1066,12 +1419,13 @@ export class ProjectsComponent implements OnInit, OnDestroy {
         @container (max-width:28em) { .bar,.metrics { flex-wrap:wrap } .metrics .aux { display:none } }
     `],
     template: `
-        <div class="bar" *ngIf="workspace.selected as task" [attr.aria-label]="i18n.text('任务状态栏', 'Task status bar')">
+        <div class="bar-wrap" *ngIf="workspace.selected as task"><div class="bar" [attr.aria-label]="i18n.text('任务状态栏', 'Task status bar')">
             <span *ngIf="cliBrand(task.executable) as cli; else terminal" class="cli-name"><img width="16" height="16" [src]="cli.source" [alt]="cli.name"><b>{{ cli.name }}</b></span>
             <ng-template #terminal><i class="icon fas fa-terminal" aria-hidden="true"></i></ng-template>
             <strong class="session-title ellipsis" [title]="task.name">{{ task.name }}</strong>
             <span class="status-badge" [ngClass]="statusDisplay(task)">
-                <span class="dot" [ngClass]="statusDisplay(task)" aria-hidden="true"></span>{{ taskStatusLabel(task) }}
+                <span *ngIf="isRunningTask(task); else statusStaticDot" class="state-spinner" [ngClass]="statusDisplay(task)" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                <ng-template #statusStaticDot><span class="dot" [ngClass]="statusDisplay(task)" aria-hidden="true"></span></ng-template>{{ taskStatusLabel(task) }}
             </span>
             <span class="session-origin" *ngIf="workspace.projectFor(task) as project" [title]="(task.directory || project.directory) + ' · ' + environment(project)">
                 <span class="origin-project ellipsis">{{ project.name }}</span>
@@ -1083,19 +1437,22 @@ export class ProjectsComponent implements OnInit, OnDestroy {
                 <button *ngIf="hasTokens(task)" type="button" class="metric-pill token" [title]="i18n.text('点击查看当前会话用量统计', 'Click to view session usage')" (click)="navigation.open('usage', task)">
                     <span class="metric-label">Tokens</span><strong>{{ tokens(task) }}</strong>
                 </button>
-                <span *ngIf="hasQuota(task)" class="metric-pill quota">
+                <button *ngIf="hasQuota(task)" type="button" class="metric-pill quota"
+                    [attr.aria-expanded]="quotaOpen" [title]="i18n.text('点击查看完整额度、上下文与 Token 明细', 'Click to view full quota, context and token breakdown')"
+                    (click)="toggleQuotaPopover($event, task)">
+                    <span *ngIf="quotaPoolBadge(task.detail?.quota) as poolTag" class="pool-tag">{{ poolTag }}</span>
                     <ng-container *ngIf="hasQuotaWindow(task.detail?.quota, 'fiveHour')">
                         <span class="metric-label">5h</span>
-                        <strong [class]="tone(task.detail?.quota,'fiveHour')" [title]="quotaTitle(task.detail?.quota, 'fiveHour')">{{ percentage(task.detail?.quota,'fiveHour') }}</strong>
+                        <strong [class]="tone(task.detail?.quota,'fiveHour')">{{ percentage(task.detail?.quota,'fiveHour') }}</strong>
                         <span class="reset-in" *ngIf="resetIn(task.detail?.quota,'fiveHour') as reset">{{ reset }}</span>
                     </ng-container>
                     <span *ngIf="hasQuotaWindow(task.detail?.quota, 'fiveHour') && hasQuotaWindow(task.detail?.quota, 'weekly')" class="metric-sep">|</span>
                     <ng-container *ngIf="hasQuotaWindow(task.detail?.quota, 'weekly')">
                         <span class="metric-label">7d</span>
-                        <strong [class]="tone(task.detail?.quota,'weekly')" [title]="quotaTitle(task.detail?.quota, 'weekly')">{{ percentage(task.detail?.quota,'weekly') }}</strong>
+                        <strong [class]="tone(task.detail?.quota,'weekly')">{{ percentage(task.detail?.quota,'weekly') }}</strong>
                         <span class="reset-in" *ngIf="resetIn(task.detail?.quota,'weekly') as reset">{{ reset }}</span>
                     </ng-container>
-                </span>
+                </button>
                 <span *ngIf="hasModel(task) || hasContext(task)" class="metric-pill model-group" [title]="contextTitle(task)">
                     <ng-container *ngIf="hasModel(task)">
                         <strong class="model ellipsis" [title]="task.detail?.model">{{ task.detail?.model }}</strong>
@@ -1111,10 +1468,100 @@ export class ProjectsComponent implements OnInit, OnDestroy {
                     </ng-container>
                 </span>
                 <span class="metric-actions" *ngIf="hasMetricActions(task)">
-                    <button *ngIf="task.codex" type="button" class="action-btn" [disabled]="task.refreshing" [title]="task.refreshMessage || i18n.text('刷新账号额度', 'Refresh quota')" [attr.aria-label]="i18n.text('刷新账号额度', 'Refresh quota')" (click)="workspace.refreshQuota(task)"><i class="fas fa-sync-alt" aria-hidden="true"></i></button>
-                    <button *ngIf="supportsUsage(task)" type="button" class="action-btn aux" [title]="i18n.text('会话用量', 'Session usage')" [attr.aria-label]="i18n.text('打开用量', 'Open usage')" (click)="navigation.open('usage', task)"><i class="fas fa-chart-bar" aria-hidden="true"></i></button>
+                    <button *ngIf="task.codex" type="button" class="action-btn" [disabled]="task.refreshing" [title]="task.refreshMessage || i18n.text('刷新账号额度', 'Refresh quota')" [attr.aria-label]="i18n.text('刷新账号额度', 'Refresh quota')" (click)="workspace.refreshQuota(task)"><i class="fas fa-sync-alt" [class.qp-spinning]="task.refreshing" aria-hidden="true"></i></button>
+                    <button *ngIf="supportsUsage(task)" type="button" class="action-btn aux" [title]="i18n.text('项目用量统计', 'Project usage analytics')" [attr.aria-label]="i18n.text('打开项目用量统计', 'Open project usage analytics')" (click)="navigation.open('usage', undefined, workspace.projectFor(task))"><i class="fas fa-chart-bar" aria-hidden="true"></i></button>
                     <button type="button" class="action-btn aux" [title]="i18n.text('会话提示词', 'Session prompts')" [attr.aria-label]="i18n.text('打开历史', 'Open history')" (click)="navigation.open('history', task)"><i class="fas fa-history" aria-hidden="true"></i></button>
                 </span>
+            </div>
+        </div></div>
+        <div *ngIf="quotaOpen && workspace.selected as task" class="quota-popover" role="dialog"
+            [attr.aria-label]="i18n.text('额度与用量摘要', 'Quota and Usage Summary')"
+            [style.left.px]="quotaLeft" [style.top.px]="quotaTop" (click)="$event.stopPropagation()">
+            <div class="qp-head">
+                <div class="qp-title">
+                    <img *ngIf="cliBrand(task.executable) as cli" width="15" height="15" [src]="cli.source" [alt]="cli.name">
+                    <strong>{{ cliBrand(task.executable)?.name || task.executable }}</strong>
+                    <span class="qp-meta">{{ quotaSourceText(task) }} · {{ quotaUpdatedAgo(task.detail?.quota) }}</span>
+                </div>
+                <div class="qp-head-actions">
+                    <button *ngIf="canRefreshQuota(task)" type="button" class="qp-icon-btn" [disabled]="task.refreshing"
+                        [title]="i18n.text('立即刷新额度', 'Refresh quota now')" [attr.aria-label]="i18n.text('刷新额度', 'Refresh quota')"
+                        (click)="workspace.refreshQuota(task)">
+                        <i class="fas fa-sync-alt" [class.qp-spinning]="task.refreshing" aria-hidden="true"></i>
+                    </button>
+                    <button type="button" class="qp-icon-btn" [attr.aria-label]="i18n.text('关闭', 'Close')" (click)="closeQuotaPopover()">×</button>
+                </div>
+            </div>
+            <div class="qp-body">
+                <div *ngFor="let pool of quotaPoolsFor(task); trackBy: byPoolId" class="qp-section">
+                    <div class="qp-section-head">
+                        <strong>
+                            <span>{{ poolDisplayLabel(pool, task) }}</span>
+                            <span *ngIf="pool.active && quotaPoolsFor(task).length > 1" class="qp-badge">{{ i18n.text('当前模型', 'Active') }}</span>
+                        </strong>
+                        <span *ngIf="task.codex && pool.id === 'codex'" class="qp-meta">{{ codexAccountLabel(task) }}</span>
+                    </div>
+                    <div *ngIf="pool.fiveHour as w5" class="qp-window">
+                        <div class="qp-window-top">
+                            <span class="qp-window-left">
+                                <span class="qp-window-label">{{ i18n.text('5 小时窗口', '5h Window') }}</span>
+                                <strong [class]="windowTone(task.detail?.quota, w5, 'fiveHour')">{{ windowPercentage(task.detail?.quota, w5, 'fiveHour') }}</strong>
+                            </span>
+                            <span class="qp-window-reset">{{ windowResetDetail(task.detail?.quota, w5, 'fiveHour') }}</span>
+                        </div>
+                        <div class="qp-bar">
+                            <span class="qp-bar-fill" [ngClass]="windowTone(task.detail?.quota, w5, 'fiveHour')" [style.width.%]="windowPercentNum(task.detail?.quota, w5, 'fiveHour')"></span>
+                        </div>
+                    </div>
+                    <div *ngIf="pool.weekly as w7" class="qp-window">
+                        <div class="qp-window-top">
+                            <span class="qp-window-left">
+                                <span class="qp-window-label">{{ i18n.text('7 天周额度', '7d Weekly') }}</span>
+                                <strong [class]="windowTone(task.detail?.quota, w7, 'weekly')">{{ windowPercentage(task.detail?.quota, w7, 'weekly') }}</strong>
+                            </span>
+                            <span class="qp-window-reset">{{ windowResetDetail(task.detail?.quota, w7, 'weekly') }}</span>
+                        </div>
+                        <div class="qp-bar">
+                            <span class="qp-bar-fill" [ngClass]="windowTone(task.detail?.quota, w7, 'weekly')" [style.width.%]="windowPercentNum(task.detail?.quota, w7, 'weekly')"></span>
+                        </div>
+                    </div>
+                </div>
+
+                <div *ngIf="hasModel(task) || hasContext(task)" class="qp-section">
+                    <div class="qp-section-head">
+                        <strong>{{ i18n.text('当前模型与上下文', 'Model & Context') }}</strong>
+                        <span class="qp-meta">{{ task.detail?.model }}{{ task.detail?.effort ? ' · ' + task.detail?.effort : '' }}</span>
+                    </div>
+                    <div *ngIf="hasContext(task)" class="qp-window">
+                        <div class="qp-window-top">
+                            <span class="qp-window-left">
+                                <span class="qp-window-label">{{ i18n.text('上下文占用', 'Context') }}</span>
+                                <strong class="context-val" [ngClass]="contextTone(task)">{{ contextUsage(task) }}</strong>
+                            </span>
+                            <span class="qp-window-reset">{{ contextExactText(task) }}</span>
+                        </div>
+                        <div *ngIf="contextPercent(task) !== undefined" class="qp-bar">
+                            <span class="qp-bar-fill ctx" [ngClass]="contextTone(task)" [style.width.%]="contextPercent(task)"></span>
+                        </div>
+                    </div>
+                </div>
+
+                <div *ngIf="hasTokenSummary(task)" class="qp-section">
+                    <div class="qp-section-head">
+                        <strong>{{ i18n.text('Token 消耗概览', 'Token Consumption') }}</strong>
+                        <span *ngIf="task.detail?.liveUsage?.costUsd !== undefined" class="qp-meta">\${{ task.detail?.liveUsage?.costUsd | number:'1.2-2' }}</span>
+                    </div>
+                    <div class="qp-kv-grid">
+                        <div *ngFor="let item of tokenBreakdown(task)" class="qp-kv">
+                            <span>{{ item.label }}</span>
+                            <strong>{{ item.value }}</strong>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="qp-foot">
+                <span class="qp-foot-msg">{{ task.refreshMessage || i18n.text('数据实时同步，仅供参考', 'Live synced · for reference') }}</span>
+                <button type="button" class="qp-foot-btn" (click)="openUsageFromPopover(task)">{{ i18n.text('完整用量统计', 'Full Usage') }}</button>
             </div>
         </div>
     `,
@@ -1159,6 +1606,10 @@ export class StatusComponent implements OnInit, OnDestroy {
 
     readonly statusDisplay = statusDisplay;
     readonly taskStatusLabel = taskStatusLabel;
+    isRunningTask(task: Task): boolean {
+        const state = statusDisplay(task);
+        return state === 'working' || state === 'running';
+    }
     readonly cliBrand = cliBrand;
     readonly environment = environment;
     get hasMultipleDistros(): boolean {
@@ -1166,19 +1617,223 @@ export class StatusComponent implements OnInit, OnDestroy {
     }
     private readonly format = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
     private langSubscription?: Subscription;
+    private tickTimer?: ReturnType<typeof setInterval>;
+    private onVisibility?: () => void;
+    quotaOpen = false;
+    quotaLeft = 12;
+    quotaTop = 44;
+    readonly byPoolId = (_: number, pool: QuotaPool) => pool.id;
+
     constructor(
         @Inject(WorkspaceService) readonly workspace: WorkspaceService,
         @Inject(WorkbenchNavigation) readonly navigation: WorkbenchNavigation,
         @Inject(WorkbenchI18n) readonly i18n: WorkbenchI18n,
         @Inject(ChangeDetectorRef) private readonly cdr: ChangeDetectorRef,
+        @Inject(NgZone) private readonly zone: NgZone,
     ) {}
 
     ngOnInit(): void {
         this.langSubscription = this.i18n.changed$.subscribe(() => this.cdr.markForCheck());
+        this.zone.runOutsideAngular(() => {
+            this.tickTimer = setInterval(() => {
+                if (typeof document !== 'undefined' && document.hidden) return;
+                if (this.workspace.selected?.detail?.quota || this.quotaOpen) {
+                    this.zone.run(() => this.cdr.markForCheck());
+                }
+            }, 30000);
+            if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+                this.onVisibility = () => {
+                    if (!document.hidden && (this.workspace.selected?.detail?.quota || this.quotaOpen)) {
+                        this.zone.run(() => this.cdr.markForCheck());
+                    }
+                };
+                document.addEventListener('visibilitychange', this.onVisibility);
+            }
+        });
     }
 
     ngOnDestroy(): void {
         this.langSubscription?.unsubscribe();
+        if (this.tickTimer) clearInterval(this.tickTimer);
+        if (this.onVisibility && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+            document.removeEventListener('visibilitychange', this.onVisibility);
+        }
+    }
+
+    @HostListener('document:click')
+    closeQuotaPopover(): void {
+        if (this.quotaOpen) {
+            this.quotaOpen = false;
+            this.cdr.markForCheck();
+        }
+    }
+
+    @HostListener('document:keydown.escape')
+    onEscapeQuotaPopover(): void {
+        this.closeQuotaPopover();
+    }
+
+    toggleQuotaPopover(event: MouseEvent, task: Task): void {
+        event.stopPropagation();
+        if (this.quotaOpen) {
+            this.quotaOpen = false;
+            return;
+        }
+        const trigger = event.currentTarget as HTMLElement | null;
+        const rect = trigger?.getBoundingClientRect();
+        const width = Math.min(368, window.innerWidth - 24);
+        this.quotaLeft = rect
+            ? Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12))
+            : Math.max(12, window.innerWidth - width - 12);
+        this.quotaTop = rect ? Math.min(rect.bottom + 6, window.innerHeight - 120) : 44;
+        this.quotaOpen = true;
+        if (this.canRefreshQuota(task) && this.isAnyWindowStale(task.detail?.quota)) {
+            void this.workspace.refreshQuota(task);
+        }
+    }
+
+    openUsageFromPopover(task: Task): void {
+        this.quotaOpen = false;
+        this.navigation.open('usage', task);
+    }
+
+    canRefreshQuota(task: Task): boolean {
+        return Boolean(task.codex || cliBrand(task.executable)?.executable === 'agy');
+    }
+
+    quotaPoolBadge(quota?: Quota): string {
+        if (!quota || quota.source !== 'agy') return '';
+        if (quota.activePool === '3p') return '3P';
+        if (quota.activePool === 'gemini-argon') return 'Argon';
+        return '';
+    }
+
+    quotaPoolsFor(task: Task): QuotaPool[] {
+        const quota = task.detail?.quota;
+        if (!quota) return [];
+        if (quota.pools?.length) return quota.pools;
+        if (quota.fiveHour || quota.weekly) {
+            return [{
+                id: quota.activePool ?? quota.source,
+                label: quota.source === 'agy' ? 'Gemini' : 'Codex',
+                active: true,
+                fiveHour: quota.fiveHour,
+                weekly: quota.weekly,
+            }];
+        }
+        return [];
+    }
+
+    poolDisplayLabel(pool: QuotaPool, task: Task): string {
+        if (task.codex) return pool.id === 'codex' ? this.i18n.text('Codex 主额度池', 'Codex Quota') : pool.label;
+        if (pool.id === 'gemini') return this.i18n.text('Gemini 额度池', 'Gemini Quota');
+        if (pool.id === '3p') return this.i18n.text('3P 第三方模型池', '3P Models Quota');
+        if (pool.id === 'gemini-argon') return this.i18n.text('Gemini Argon 额度池', 'Gemini Argon Quota');
+        return pool.label;
+    }
+
+    codexAccountLabel(task: Task): string {
+        const accountId = task.codex?.accountId;
+        if (!accountId || accountId === defaultAccount) return this.i18n.text('默认账号', 'Default');
+        const distro = this.workspace.projectFor(task)?.distro;
+        return this.workspace.codex.accounts.find(a => a.id === accountId && a.distro === distro)?.name ?? accountId;
+    }
+
+    quotaSourceText(task: Task): string {
+        const source = task.detail?.quota?.source;
+        if (source === 'agy') return this.i18n.text('实时桥接', 'Live bridge');
+        if (source === 'codex') return this.i18n.text('线上实时', 'Live API');
+        if (source === 'local') return this.i18n.text('本地日志', 'Local log');
+        return '';
+    }
+
+    quotaUpdatedAgo(quota?: Quota): string {
+        if (!quota?.updatedAt) return '';
+        const sec = Math.max(0, Math.floor((Date.now() - quota.updatedAt) / 1000));
+        if (sec < 15) return this.i18n.text('刚刚更新', 'Just now');
+        if (sec < 60) return this.i18n.text(`${sec} 秒前`, `${sec}s ago`);
+        const min = Math.floor(sec / 60);
+        if (min < 60) return this.i18n.text(`${min} 分钟前`, `${min}m ago`);
+        const hr = Math.floor(min / 60);
+        return this.i18n.text(`${hr} 小时前`, `${hr}h ago`);
+    }
+
+    private isFreshWindowObj(quota: Quota | undefined, window: QuotaWindow, key: 'fiveHour' | 'weekly'): boolean {
+        const expiry = window.resetsAt ?? ((quota?.updatedAt ?? 0) + (key === 'fiveHour' ? 5 : 168) * 3600000);
+        return expiry > Date.now();
+    }
+
+    private isAnyWindowStale(quota?: Quota): boolean {
+        if (!quota) return false;
+        if (quota.fiveHour && !this.isFreshWindowObj(quota, quota.fiveHour, 'fiveHour')) return true;
+        if (quota.weekly && !this.isFreshWindowObj(quota, quota.weekly, 'weekly')) return true;
+        return false;
+    }
+
+    windowPercentage(quota: Quota | undefined, window: QuotaWindow, key: 'fiveHour' | 'weekly'): string {
+        return this.isFreshWindowObj(quota, window, key) ? `${window.remaining}%` : this.i18n.text('已过期', 'Stale');
+    }
+
+    windowPercentNum(quota: Quota | undefined, window: QuotaWindow, key: 'fiveHour' | 'weekly'): number {
+        return this.isFreshWindowObj(quota, window, key) ? Math.min(100, Math.max(0, window.remaining)) : 0;
+    }
+
+    windowTone(quota: Quota | undefined, window: QuotaWindow, key: 'fiveHour' | 'weekly'): string {
+        if (!this.isFreshWindowObj(quota, window, key)) return 'quiet';
+        return window.remaining < 25 ? 'failed' : window.remaining < 60 ? 'starting' : 'running';
+    }
+
+    windowResetDetail(quota: Quota | undefined, window: QuotaWindow, key: 'fiveHour' | 'weekly'): string {
+        if (!this.isFreshWindowObj(quota, window, key)) return this.i18n.text('点击刷新获取新周期', 'Refresh for new cycle');
+        if (window.remaining === 100) return this.i18n.text('满额就绪', 'Full');
+        if (!window.resetsAt) return '';
+        const minutes = Math.max(1, Math.ceil((window.resetsAt - Date.now()) / 60000));
+        const countdown = minutes < 60
+            ? `${minutes}m`
+            : minutes < 1440
+                ? `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+                : `${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h`;
+        const dt = new Date(window.resetsAt);
+        const pad = (n: number) => String(n).padStart(2, '0');
+        const clock = `${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+        const sameDay = dt.toDateString() === new Date().toDateString();
+        const at = sameDay ? clock : `${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${clock}`;
+        return this.i18n.text(`${countdown} 后重置 (${at})`, `Resets in ${countdown} (${at})`);
+    }
+
+    contextExactText(task: Task): string {
+        const ctx = task.detail?.context;
+        if (!ctx) return '';
+        if (ctx.tokens !== undefined && ctx.window) return `${this.format.format(ctx.tokens)} / ${this.format.format(ctx.window)}`;
+        if (ctx.tokens !== undefined) return `${this.format.format(ctx.tokens)} tokens`;
+        return ctx.window ? `Window ${this.format.format(ctx.window)}` : '';
+    }
+
+    hasTokenSummary(task: Task): boolean {
+        return this.tokenBreakdown(task).length > 0;
+    }
+
+    tokenBreakdown(task: Task): { label: string; value: string }[] {
+        const detail = task.detail;
+        if (!detail) return [];
+        const rows: { label: string; value: string }[] = [];
+        const live = detail.liveUsage;
+        if (task.codex) {
+            if (detail.tokens !== undefined) rows.push({ label: this.i18n.text('会话总计', 'Session Total'), value: this.format.format(detail.tokens) });
+            if (live?.inputTokens !== undefined) rows.push({ label: 'Input', value: this.format.format(live.inputTokens) });
+            if (live?.cachedInputTokens !== undefined) rows.push({ label: this.i18n.text('缓存命中', 'Cached'), value: this.format.format(live.cachedInputTokens) });
+            if (live?.outputTokens !== undefined) rows.push({ label: 'Output', value: this.format.format(live.outputTokens) });
+            if (live?.reasoningOutputTokens) rows.push({ label: this.i18n.text('推理输出', 'Reasoning'), value: this.format.format(live.reasoningOutputTokens) });
+            return rows;
+        }
+        if (live?.totalTokens !== undefined) rows.push({ label: this.i18n.text('实时净消耗', 'Live Net'), value: this.format.format(live.totalTokens) });
+        if (detail.tokens !== undefined && detail.tokens !== live?.totalTokens) {
+            rows.push({ label: this.i18n.text('累计总计（含缓存）', 'Total (incl. cache)'), value: this.format.format(detail.tokens) });
+        }
+        if (live?.inputTokens !== undefined) rows.push({ label: 'Input', value: this.format.format(live.inputTokens) });
+        if (live?.outputTokens !== undefined) rows.push({ label: 'Output', value: this.format.format(live.outputTokens) });
+        if (live?.cachedInputTokens) rows.push({ label: this.i18n.text('当轮缓存读取', 'Turn Cache Read'), value: this.format.format(live.cachedInputTokens) });
+        return rows;
     }
 
     tokens(task: Task): string {

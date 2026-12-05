@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { join, posix, win32 } from 'node:path';
 import { defaultCodexHome, ensureCodexHome, localReadPath } from './commands';
-import { clearLocalHistoryCache, clip, codexPrompt, findRollout, localDetails, localHistory, localPrompts, localQuota, LocalUsage, quotaFrom, sessionIdPattern, sessionTitleAt } from './codex-data';
+import { clearLocalHistoryCache, clip, codexPrompt, findRollout, localDetails, localHistory, localPrompts, localQuota, LocalUsage, mergeCodexQuotas, quotaFrom, quotasFromLimits, sessionIdPattern, sessionTitleAt } from './codex-data';
 import type { CodexSession, Quota, SessionDetails, SessionPrompt, UsageReport } from './codex-data';
 import type { CliSession } from './cli-history';
 import { codexRead } from './codex-rpc';
@@ -52,7 +52,10 @@ export type CodexActivity = 'ready' | 'working' | 'waiting' | 'error';
 export function codexTerminalTitle(text: string): { id?: string; activity?: CodexActivity } {
     const value = text.trim();
     const id = value.match(/(?:^|[|·]\s*)([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{4,12})(?:…|\.\.\.)?(?=\s|$)/i)?.[1].toLowerCase();
-    if (/^(?:●\s*)?\[[ !.]+\]\s+Action Required\b/i.test(value)) return { id, activity: 'waiting' };
+    if (/^(?:●\s*)?\[[ !.]+\]\s+(?:Action|Approval|Input|Confirmation)\s+Required\b/i.test(value)
+        || /\b(?:Action Required|Approval Required|Waiting for approval|Waiting for confirmation)\b/i.test(value)) {
+        return { id, activity: 'waiting' };
+    }
     const state = value.match(/(?:^|\s)(Ready|Working|Thinking|Waiting|Error|Failed)(?=\s|$)/i)?.[1].toLowerCase();
     const activity = state === 'ready' ? 'ready' : state === 'waiting' ? 'waiting'
         : state === 'error' || state === 'failed' ? 'error'
@@ -82,10 +85,21 @@ export class CodexService {
     private readonly defaults = new Map<string, Promise<string>>();
     private readonly readPaths = new Map<string, Promise<string>>();
     private readonly recent = new Map<string, { time: number; promise: Promise<CodexSession[]> }>();
+    private readonly sessionFiles = new Map<string, string>();
+    private readonly nativeHistoryCache = new Map<string, { time: number; sessions: CodexSession[] }>();
+    private readonly nativeHistoryPending = new Map<string, Promise<CodexSession[]>>();
+    private cacheGen = 0;
     private readonly accountQuota = new Map<string, { checked: number; quota?: Quota }>();
+    private readonly autoRefreshState = new Map<string, { at: number; failures: number }>();
     private readonly serverUsage = new Map<string, number>();
     private readonly serverSummary = new Map<string, { time: number; value: SessionDetails }>();
     private readonly usage = new LocalUsage();
+
+    private lruSet<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
+        if (map.has(key)) map.delete(key);
+        else if (map.size >= max) map.delete(map.keys().next().value!);
+        map.set(key, value);
+    }
 
     preferred(distro?: string): string {
         const id = stored<Record<string, string>>(preferredKey, {})[distro ?? ''];
@@ -101,12 +115,21 @@ export class CodexService {
 
     clearHistoryCache(distro?: string): void {
         clearLocalHistoryCache();
+        this.cacheGen++;
         this.defaults.delete(distro ?? '');
         const prefix = `${distro ?? 'windows'}|`;
+        const matchesDistro = (key: string) => (!distro ? !key.includes('|') || key.startsWith(prefix) : key.startsWith(prefix) || key.includes(distro));
         for (const key of [...this.recent.keys()]) {
-            if (!distro ? !key.includes('|') || key.startsWith(prefix) : key.startsWith(prefix) || key.includes(distro)) {
-                this.recent.delete(key);
-            }
+            if (matchesDistro(key)) this.recent.delete(key);
+        }
+        for (const key of [...this.nativeHistoryCache.keys()]) {
+            if (matchesDistro(key)) this.nativeHistoryCache.delete(key);
+        }
+        for (const key of [...this.nativeHistoryPending.keys()]) {
+            if (matchesDistro(key)) this.nativeHistoryPending.delete(key);
+        }
+        for (const key of [...this.sessionFiles.keys()]) {
+            if (matchesDistro(key)) this.sessionFiles.delete(key);
         }
     }
 
@@ -209,14 +232,31 @@ export class CodexService {
         return sessions.length === 1 ? sessions[0].id : undefined;
     }
 
-    async details(scope: CodexScope, sessionId?: string): Promise<SessionDetails> {
-        const sessions = sessionId ? await this.recentSessions(scope) : [];
-        const local = sessions.find(item => item.id === sessionId);
-        const file = local?.file ?? (sessionId ? await findRollout(scope.home, sessionId) : undefined);
-        const [detail, indexedTitle] = await Promise.all([
+    async details(scope: CodexScope, sessionId?: string, allowAutoRefresh = false): Promise<SessionDetails> {
+        const sessionKey = sessionId ? `${scope.key}:${sessionId}` : undefined;
+        let file = sessionKey ? this.sessionFiles.get(sessionKey) : undefined;
+        const fromCache = Boolean(file);
+        if (!file && sessionId) {
+            const sessions = await this.recentSessions(scope);
+            const local = sessions.find(item => item.id === sessionId);
+            file = local?.file ?? await findRollout(scope.home, sessionId);
+            if (file && sessionKey) this.lruSet(this.sessionFiles, sessionKey, file, 128);
+        }
+        let [detail, indexedTitle] = await Promise.all([
             file ? localDetails(file) : Promise.resolve({} as SessionDetails),
             sessionId ? sessionTitleAt(scope.home, sessionId) : Promise.resolve(undefined),
         ]);
+        if (fromCache && file && sessionId && sessionKey && Object.keys(detail).length === 0) {
+            const exists = await stat(file).then(() => true, () => false);
+            if (!exists) {
+                this.sessionFiles.delete(sessionKey);
+                const relocated = await findRollout(scope.home, sessionId);
+                if (relocated) {
+                    this.lruSet(this.sessionFiles, sessionKey, relocated, 128);
+                    detail = await localDetails(relocated);
+                }
+            }
+        }
         if (indexedTitle) detail.title = indexedTitle;
         if (sessionId && (!detail.summary || !detail.model)) {
             const native = await this.nativeDetails(scope, sessionId);
@@ -226,7 +266,7 @@ export class CodexService {
             detail.effort ??= native.effort;
         }
         if (sessionId) detail.tokens ??= this.serverUsage.get(`${scope.key}:${sessionId}`);
-        detail.quota = await this.quota(scope);
+        detail.quota = await this.quota(scope, detail.quota, allowAutoRefresh);
         return detail;
     }
 
@@ -235,13 +275,18 @@ export class CodexService {
             { method: 'account/rateLimits/read' },
             ...(sessionId ? [{ method: 'account/usage/read', params: { threadId: sessionId } }] : []),
         ]);
-        const refreshed = quotaFrom(limits?.rateLimitsByLimitId?.codex ?? limits?.rateLimits, Date.now(), 'codex');
-        if (refreshed) this.accountQuota.set(scope.key, { checked: Date.now(), quota: refreshed });
+        const refreshed = quotasFromLimits(limits, Date.now(), 'codex')
+            ?? quotaFrom(limits?.rateLimitsByLimitId?.codex ?? limits?.rateLimits, Date.now(), 'codex');
+        if (refreshed) {
+            const merged = mergeCodexQuotas(this.accountQuota.get(scope.key)?.quota, refreshed);
+            this.accountQuota.set(scope.key, { checked: Date.now(), quota: merged });
+            if (merged && !this.isQuotaStale(merged)) this.autoRefreshState.delete(scope.key);
+        }
         const thread = usage?.threadUsage;
         if (sessionId && thread?.threadId === sessionId && Array.isArray(thread.groups)) {
             const values = thread.groups.map((group: Reply) => group.totalTokens);
             if (values.length && values.every((value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)) {
-                this.serverUsage.set(`${scope.key}:${sessionId}`, values.reduce((total: number, value: number) => total + value, 0));
+                this.lruSet(this.serverUsage, `${scope.key}:${sessionId}`, values.reduce((total: number, value: number) => total + value, 0), 128);
             }
         }
         return Boolean(refreshed);
@@ -259,47 +304,98 @@ export class CodexService {
 
     private recentSessions(scope: CodexScope): Promise<CodexSession[]> {
         const cache = this.recent.get(scope.key);
-        if (cache && Date.now() - cache.time < 5500) return cache.promise;
+        if (cache && Date.now() - cache.time < 25_000) return cache.promise;
         const promise = localHistory(scope.home, 32);
         this.recent.set(scope.key, { time: Date.now(), promise });
         return promise;
     }
 
-    private async quota(scope: CodexScope): Promise<Quota | undefined> {
+    private isQuotaStale(quota?: Quota): boolean {
+        if (!quota) return false;
+        const now = Date.now();
+        const fiveStale = Boolean(quota.fiveHour?.resetsAt && quota.fiveHour.resetsAt <= now);
+        const weekStale = Boolean(quota.weekly?.resetsAt && quota.weekly.resetsAt <= now);
+        return fiveStale || weekStale;
+    }
+
+    private async quota(scope: CodexScope, sessionQuota?: Quota, allowAutoRefresh = false): Promise<Quota | undefined> {
         const cached = this.accountQuota.get(scope.key);
-        if (cached && Date.now() - cached.checked < 5500) return cached.quota;
-        const local = await localQuota(scope.home);
-        const prior = this.accountQuota.get(scope.key)?.quota;
-        const quota = local && (!prior || local.updatedAt > prior.updatedAt) ? local : prior;
-        this.accountQuota.set(scope.key, { checked: Date.now(), quota });
+        const now = Date.now();
+        let quota: Quota | undefined;
+        if (cached && now - cached.checked < 30_000) {
+            quota = mergeCodexQuotas(cached.quota, sessionQuota);
+            // Keep original `checked` timestamp during TTL hit so an old snapshot never renews cache age to 0.
+            if (quota) {
+                this.accountQuota.set(scope.key, { checked: cached.checked, quota });
+            }
+        } else if (sessionQuota && !this.isQuotaStale(sessionQuota) && now - sessionQuota.updatedAt < 60_000) {
+            const prior = cached?.quota;
+            quota = mergeCodexQuotas(prior, sessionQuota);
+            this.accountQuota.set(scope.key, { checked: now, quota });
+        } else {
+            const local = await localQuota(scope.home);
+            const prior = this.accountQuota.get(scope.key)?.quota;
+            quota = mergeCodexQuotas(prior, local, sessionQuota);
+            this.accountQuota.set(scope.key, { checked: now, quota });
+        }
+        if (quota && !this.isQuotaStale(quota)) {
+            this.autoRefreshState.delete(scope.key);
+        } else if (allowAutoRefresh && quota && this.isQuotaStale(quota)) {
+            const backoff = [30_000, 120_000, 600_000];
+            const prev = this.autoRefreshState.get(scope.key);
+            const waitMs = backoff[Math.min(prev?.failures ?? 0, backoff.length - 1)];
+            if (!prev || now - prev.at >= waitMs) {
+                this.autoRefreshState.set(scope.key, { at: now, failures: (prev?.failures ?? 0) + 1 });
+                void this.refresh(scope).catch(() => undefined);
+            }
+        }
         return quota;
     }
 
     private async nativeHistory(scope: CodexScope, cwd?: string, includeSubdirectories = false): Promise<CodexSession[]> {
-        try { if (!(await stat(scope.home)).isDirectory()) return []; } catch { return []; }
-        const base = { limit: 100, sortKey: 'updated_at', archived: false, useStateDbOnly: true, modelProviders: [] };
-        const requests = cwd && includeSubdirectories
-            ? [
-                { method: 'thread/list', params: { ...base, cwd } },
-                { method: 'thread/list', params: base },
-            ]
-            : [{ method: 'thread/list', params: { ...base, ...(cwd ? { cwd } : {}) } }];
-        const replies = await codexRead<Reply>(scope.directory, scope.distro, requests);
-        const sessions = new Map<string, CodexSession>();
-        for (const reply of replies) {
-            if (!Array.isArray(reply?.data)) continue;
-            for (const raw of reply.data) {
-                const session = asSession(raw);
-                if (session) sessions.set(session.id.toLowerCase(), session);
-            }
+        const cacheKey = `${scope.key}|${cwd ?? '*'}|${includeSubdirectories ? '1' : '0'}`;
+        const cached = this.nativeHistoryCache.get(cacheKey);
+        if (cached && Date.now() - cached.time < 60_000) return cached.sessions;
+        let pending = this.nativeHistoryPending.get(cacheKey);
+        if (!pending) {
+            const gen = this.cacheGen;
+            pending = (async () => {
+                try { if (!(await stat(scope.home)).isDirectory()) return []; } catch { return []; }
+                const base = { limit: 100, sortKey: 'updated_at', archived: false, useStateDbOnly: true, modelProviders: [] };
+                const requests = cwd && includeSubdirectories
+                    ? [
+                        { method: 'thread/list', params: { ...base, cwd } },
+                        { method: 'thread/list', params: base },
+                    ]
+                    : [{ method: 'thread/list', params: { ...base, ...(cwd ? { cwd } : {}) } }];
+                const replies = await codexRead<Reply>(scope.directory, scope.distro, requests);
+                const sessions = new Map<string, CodexSession>();
+                for (const reply of replies) {
+                    if (!Array.isArray(reply?.data)) continue;
+                    for (const raw of reply.data) {
+                        const session = asSession(raw);
+                        if (session) sessions.set(session.id.toLowerCase(), session);
+                    }
+                }
+                const list = [...sessions.values()];
+                if (this.cacheGen === gen) {
+                    this.lruSet(this.nativeHistoryCache, cacheKey, { time: Date.now(), sessions: list }, 32);
+                }
+                return list;
+            })().finally(() => {
+                if (this.nativeHistoryPending.get(cacheKey) === pending) {
+                    this.nativeHistoryPending.delete(cacheKey);
+                }
+            });
+            this.nativeHistoryPending.set(cacheKey, pending);
         }
-        return [...sessions.values()];
+        return pending;
     }
 
     private async nativeDetails(scope: CodexScope, threadId: string): Promise<SessionDetails> {
         const key = `${scope.key}:${threadId}`;
         const cached = this.serverSummary.get(key);
-        if (cached && Date.now() - cached.time < 18000) return cached.value;
+        if (cached && Date.now() - cached.time < 120_000) return cached.value;
         const [metadata, history] = await codexRead<Reply>(scope.directory, scope.distro, [
             { method: 'thread/read', params: { threadId, includeTurns: false } },
             { method: 'thread/turns/list', params: { threadId, limit: 2, sortDirection: 'desc', itemsView: 'summary' } },
@@ -310,7 +406,7 @@ export class CodexService {
         const title = clip(metadata?.thread?.name) || undefined;
         const summary = Array.isArray(user?.content) ? clip(user.content.filter((item: Reply) => item.type === 'text').map((item: Reply) => item.text).join(' ')) : '';
         const value = { title, summary: summary || clip(metadata?.thread?.preview) || undefined, model: thread?.model, effort: thread?.effort };
-        this.serverSummary.set(key, { time: Date.now(), value });
+        this.lruSet(this.serverSummary, key, { time: Date.now(), value }, 128);
         return value;
     }
 }

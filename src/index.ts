@@ -23,9 +23,13 @@ class WorkbenchLayout implements OnDestroy {
     private css?: HTMLStyleElement;
     private hostColors?: HTMLStyleElement;
     private observer?: MutationObserver;
+    private observedLayout?: { root: Element; window: Element | null; main: Element | null };
     private headerObserver?: ResizeObserver;
     private tooltip?: HTMLDivElement;
     private cleanupTooltips?: () => void;
+    private bindTooltipSurface?: (el: Element) => void;
+    private unbindTooltipSurface?: (el: Element) => void;
+    private cleanupVisibility?: () => void;
     private alignment?: { window: Element; tabBar?: Element | null; status?: HTMLElement };
     private colorSampleCtx?: CanvasRenderingContext2D | null;
     private lastThemeBg?: string;
@@ -80,24 +84,59 @@ class WorkbenchLayout implements OnDestroy {
             app-root ${workbenchSurfaces} :is(button, input, select, textarea, dialog) { letter-spacing:inherit; word-spacing:inherit; }
             app-root ${workbenchSurfaces} :is(code, kbd, .metrics, .size-pill, .version, .branch, .runtime-badge, .origin-runtime, .recent-date, .nav-badge, .env-tag, .cli-tag, .removed-time, .kpi-value, time) { letter-spacing:0px; word-spacing:0px; }
             app-root ${workbenchSurfaces} :is(img[alt="Codex"],img.codex-mark) { filter:var(--oneai-icon) }
+            app-root tab-header > .index { display:none!important; }
+            app-root tab-header > .index + .name { margin-left:0!important; }
             app-root tab-header img[alt="Codex"] { filter:var(--oneai-icon) }
             app-root tab-header profile-icon:not(:has(img.oneai-cli)) { display:none!important; }
-            app-root tab-header profile-icon:has(img.oneai-cli) { order:-1; display:inline-flex; align-items:center; align-self:center; flex:none; font-size:inherit; line-height:inherit; margin:1px 4px 0 0; }
-            app-root tab-header profile-icon .icon:has(img.oneai-cli) { display:inline-flex; align-items:center; width:1.08em; height:1.08em; vertical-align:middle; line-height:inherit; margin:0; }
-            app-root tab-header img.oneai-cli { display:inline-block; width:1.08em; height:1.08em; vertical-align:middle; }
+            app-root tab-header profile-icon:has(img.oneai-cli) { order:-1; display:inline-flex; align-items:center; align-self:center; flex:none; width:auto!important; max-width:none!important; font-size:inherit; line-height:inherit; margin:1px 7px 0 0!important; }
+            app-root tab-header profile-icon .icon:has(img.oneai-cli) { display:inline-flex; align-items:center; gap:6px; width:auto!important; max-width:none!important; min-width:1.08em; height:1.08em; vertical-align:middle; line-height:inherit; margin:0; flex:none; }
+            app-root tab-header img.oneai-cli { display:inline-block; width:1.08em; height:1.08em; max-width:none!important; vertical-align:middle; flex:none; }
+            @keyframes oneai-tab-matrix-spin {
+                0%   { opacity:1; }
+                18%  { opacity:.82; }
+                38%  { opacity:.44; }
+                62%  { opacity:.22; }
+                100% { opacity:.22; }
+            }
+            app-root tab-header .oneai-tab-spinner {
+                width:8px; height:11px; display:inline-grid;
+                grid-template-columns:repeat(2,2px); grid-template-rows:repeat(4,2px);
+                gap:1px 1.5px; align-content:center; justify-content:center; flex:none;
+                color:var(--oneai-tab-green,light-dark(#146c43,#34d399));
+            }
+            app-root tab-header .oneai-tab-spinner i {
+                display:block; width:2px; height:2px; border-radius:.4px;
+                background:currentColor; animation:oneai-tab-matrix-spin .96s steps(8, end) infinite;
+            }
+            app-root tab-header .oneai-tab-spinner i:nth-child(1) { animation-delay:0s; }
+            app-root tab-header .oneai-tab-spinner i:nth-child(2) { animation-delay:-.84s; }
+            app-root tab-header .oneai-tab-spinner i:nth-child(4) { animation-delay:-.72s; }
+            app-root tab-header .oneai-tab-spinner i:nth-child(6) { animation-delay:-.60s; }
+            app-root tab-header .oneai-tab-spinner i:nth-child(8) { animation-delay:-.48s; }
+            app-root tab-header .oneai-tab-spinner i:nth-child(7) { animation-delay:-.36s; }
+            app-root tab-header .oneai-tab-spinner i:nth-child(5) { animation-delay:-.24s; }
+            app-root tab-header .oneai-tab-spinner i:nth-child(3) { animation-delay:-.12s; }
+            @media (prefers-reduced-motion: reduce) {
+                app-root tab-header .oneai-tab-spinner i { animation:none; opacity:.85; }
+            }
             @keyframes oneai-tab-breath-green {
-                0%, 100% { opacity:.48; box-shadow:0 0 2px rgba(32, 183, 130, 0.15); }
-                50% { opacity:1; box-shadow:0 0 7px rgba(32, 183, 130, 0.48); }
+                0%, 100% { opacity:.52; }
+                50% { opacity:1; }
             }
             @keyframes oneai-tab-breath-amber {
-                0%, 100% { opacity:.45; box-shadow:0 0 2px rgba(207, 146, 12, 0.15); }
-                50% { opacity:1; box-shadow:0 0 7px rgba(217, 155, 24, 0.45); }
+                0%, 100% { opacity:.5; }
+                50% { opacity:1; }
             }
             app-root tab-header:has(img.oneai-cli) > .colorbar:is([style*="32, 183, 130" i], [style*="#20b782" i]) {
-                background:#20b782!important; animation:oneai-tab-breath-green 2.2s ease-in-out infinite;
+                background:#20b782!important; animation:oneai-tab-breath-green 2.6s ease-in-out infinite;
             }
             app-root tab-header:has(img.oneai-cli) > .colorbar:is([style*="207, 146, 12" i], [style*="#cf920c" i]) {
-                background:#d99b18!important; animation:oneai-tab-breath-amber 2.4s ease-in-out infinite;
+                background:#d99b18!important; animation:oneai-tab-breath-amber 2.8s ease-in-out infinite;
+            }
+            html.oneai-window-hidden app-root tab-header > .colorbar,
+            html.oneai-window-hidden app-root tab-header .oneai-tab-spinner i,
+            html.oneai-window-hidden app-root .state-spinner i {
+                animation-play-state:paused!important;
             }
             app-root .oneai-tooltip { position:fixed; inset:auto; margin:0; padding:6px 10px; max-width:min(360px,calc(100vw - 24px));
                 border-radius:9px; border:1px solid var(--palette-line-strong,var(--palette-line,color-mix(in srgb,currentColor 20%,transparent)));
@@ -112,15 +151,23 @@ class WorkbenchLayout implements OnDestroy {
         this.theme = this.appearance.changed$.subscribe(this.applyTheme);
         this.zone.runOutsideAngular(() => {
             this.setupTooltips(root);
+            if (this.overlay) this.bindTooltipSurface?.(this.overlay.location.nativeElement);
+            const syncHiddenClass = () => {
+                document.documentElement.classList.toggle('oneai-window-hidden', Boolean(document.hidden));
+            };
+            syncHiddenClass();
+            document.addEventListener('visibilitychange', syncHiddenClass);
+            this.cleanupVisibility = () => {
+                document.removeEventListener('visibilitychange', syncHiddenClass);
+                document.documentElement.classList.remove('oneai-window-hidden');
+            };
             this.observer = new MutationObserver(records => {
                 if (records.some(record => record.target === document.documentElement)) this.updateHostColors();
-                const sidebarParent = this.sidebar?.location.nativeElement.parentElement;
-                if (records.some(({ target }) => target === sidebarParent || (target instanceof Element && target.matches('app-root, .window, .content.main')))) {
+                if (records.some(record => record.target !== document.documentElement)) {
                     this.mount(root);
                 }
             });
-            this.observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
-            this.observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+            this.syncLayoutObservers(root, root.querySelector(':scope > .window'), root.querySelector(':scope > .window > .content.main'));
         });
         this.updateHostColors();
         try { this.mount(root); }
@@ -163,9 +210,21 @@ class WorkbenchLayout implements OnDestroy {
         }
     }
 
+    private syncLayoutObservers(root: Element, window: Element | null, main: Element | null): void {
+        if (!this.observer) return;
+        if (this.observedLayout?.root === root && this.observedLayout.window === window && this.observedLayout.main === main) return;
+        this.observedLayout = { root, window, main };
+        this.observer.disconnect();
+        this.observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+        this.observer.observe(root, { childList: true });
+        if (window) this.observer.observe(window, { childList: true });
+        if (main) this.observer.observe(main, { childList: true, attributes: true, attributeFilter: ['class'] });
+    }
+
     private mount(root: Element): void {
         const window = root.querySelector(':scope > .window');
-        const main = window?.querySelector(':scope > .content.main');
+        const main = window?.querySelector(':scope > .content.main') ?? null;
+        this.syncLayoutObservers(root, window, main);
         const detachSidebar = Boolean(this.sidebar && this.sidebar.location.nativeElement.parentElement !== window);
         const attachSidebar = Boolean(window && main && (!this.sidebar || detachSidebar));
 
@@ -235,6 +294,9 @@ class WorkbenchLayout implements OnDestroy {
             parent.insertBefore(ref.location.nativeElement, before);
             this.appRef.attachView(ref.hostView);
             ref.changeDetectorRef.detectChanges();
+            if (ref.location.nativeElement instanceof Element) {
+                this.bindTooltipSurface?.(ref.location.nativeElement);
+            }
             return ref;
         } catch (error) {
             this.detach(ref);
@@ -243,6 +305,9 @@ class WorkbenchLayout implements OnDestroy {
     }
 
     private detach(ref: ComponentRef<unknown>): void {
+        if (ref.location.nativeElement instanceof Element) {
+            this.unbindTooltipSurface?.(ref.location.nativeElement);
+        }
         try { this.appRef.detachView(ref.hostView); } catch {}
         try { ref.location.nativeElement.remove(); } catch {}
         try { ref.destroy(); } catch {}
@@ -261,10 +326,15 @@ class WorkbenchLayout implements OnDestroy {
         root?.style.removeProperty('--oneai-history-top');
         this.observer?.disconnect();
         this.observer = undefined;
+        this.observedLayout = undefined;
         this.headerObserver?.disconnect();
         this.headerObserver = undefined;
+        this.cleanupVisibility?.();
+        this.cleanupVisibility = undefined;
         this.cleanupTooltips?.();
         this.cleanupTooltips = undefined;
+        this.bindTooltipSurface = undefined;
+        this.unbindTooltipSurface = undefined;
         if (this.sidebar) this.detach(this.sidebar);
         if (this.status) this.detach(this.status);
         if (this.overlay) this.detach(this.overlay);
@@ -282,12 +352,33 @@ class WorkbenchLayout implements OnDestroy {
         this.tooltip = tip;
 
         const surfaceSelector = 'oneai-projects, oneai-status, oneai-overlay';
+        const boundSurfaces = new Set<Element>();
         let activeTarget: HTMLElement | undefined;
         let showTimer: ReturnType<typeof setTimeout> | undefined;
+        let dismissArmed = false;
+
+        const disarmDismiss = () => {
+            if (!dismissArmed) return;
+            dismissArmed = false;
+            window.removeEventListener('pointerdown', hide, true);
+            window.removeEventListener('scroll', hide, true);
+            window.removeEventListener('blur', hide);
+            window.removeEventListener('keydown', hide, true);
+        };
+
+        const armDismiss = () => {
+            if (dismissArmed) return;
+            dismissArmed = true;
+            window.addEventListener('pointerdown', hide, true);
+            window.addEventListener('scroll', hide, true);
+            window.addEventListener('blur', hide);
+            window.addEventListener('keydown', hide, true);
+        };
 
         const hide = () => {
             if (showTimer) { clearTimeout(showTimer); showTimer = undefined; }
             activeTarget = undefined;
+            disarmDismiss();
             try { if (tip.matches(':popover-open')) tip.hidePopover(); } catch {}
         };
 
@@ -321,7 +412,7 @@ class WorkbenchLayout implements OnDestroy {
 
         const onMouseOver = (event: MouseEvent) => {
             const raw = event.target instanceof Element ? event.target : null;
-            if (!raw || !raw.closest(surfaceSelector)) {
+            if (!raw) {
                 if (activeTarget) hide();
                 return;
             }
@@ -345,13 +436,20 @@ class WorkbenchLayout implements OnDestroy {
             }
             hide();
             activeTarget = target;
+            armDismiss();
             showTimer = setTimeout(() => {
                 showTimer = undefined;
-                if (!activeTarget || !activeTarget.isConnected || document.hidden) return;
+                if (!activeTarget || !activeTarget.isConnected || document.hidden) {
+                    hide();
+                    return;
+                }
                 const latest = syncTipText(activeTarget);
-                if (!latest) return;
+                if (!latest) {
+                    hide();
+                    return;
+                }
                 tip.textContent = latest;
-                try { if (!tip.matches(':popover-open')) tip.showPopover(); } catch { return; }
+                try { if (!tip.matches(':popover-open')) tip.showPopover(); } catch { hide(); return; }
                 placeTip(activeTarget);
             }, 300);
         };
@@ -362,21 +460,27 @@ class WorkbenchLayout implements OnDestroy {
             if (!next || !activeTarget.contains(next)) hide();
         };
 
-        root.addEventListener('mouseover', onMouseOver as EventListener, true);
-        root.addEventListener('mouseout', onMouseOut as EventListener, true);
-        window.addEventListener('pointerdown', hide, true);
-        window.addEventListener('scroll', hide, true);
-        window.addEventListener('blur', hide);
-        window.addEventListener('keydown', hide, true);
+        this.bindTooltipSurface = (el: Element) => {
+            if (boundSurfaces.has(el)) return;
+            boundSurfaces.add(el);
+            el.addEventListener('mouseover', onMouseOver as EventListener, true);
+            el.addEventListener('mouseout', onMouseOut as EventListener, true);
+        };
+
+        this.unbindTooltipSurface = (el: Element) => {
+            if (!boundSurfaces.delete(el)) return;
+            el.removeEventListener('mouseover', onMouseOver as EventListener, true);
+            el.removeEventListener('mouseout', onMouseOut as EventListener, true);
+            if (activeTarget && el.contains(activeTarget)) hide();
+        };
 
         this.cleanupTooltips = () => {
             hide();
-            root.removeEventListener('mouseover', onMouseOver as EventListener, true);
-            root.removeEventListener('mouseout', onMouseOut as EventListener, true);
-            window.removeEventListener('pointerdown', hide, true);
-            window.removeEventListener('scroll', hide, true);
-            window.removeEventListener('blur', hide);
-            window.removeEventListener('keydown', hide, true);
+            for (const el of [...boundSurfaces]) {
+                el.removeEventListener('mouseover', onMouseOver as EventListener, true);
+                el.removeEventListener('mouseout', onMouseOut as EventListener, true);
+            }
+            boundSurfaces.clear();
             tip.remove();
             this.tooltip = undefined;
         };
@@ -405,7 +509,7 @@ class WorkbenchButton extends ToolbarButtonProvider {
 @Injectable()
 class WorkbenchTabDefaults extends ConfigProvider {
     defaults = {
-        terminal: { showTabProfileIcon: true },
+        terminal: { showTabProfileIcon: true, hideTabIndex: true },
         hotkeys: Object.fromEntries(workbenchHotkeys.map(({ id, defaultKeys }) => [id, [...defaultKeys]])),
     };
 }

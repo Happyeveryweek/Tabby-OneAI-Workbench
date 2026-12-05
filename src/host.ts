@@ -22,7 +22,13 @@ export interface Tab {
     readonly sessionChanged$?: Observable<Session | null>;
     readonly effectivelyPinned?: boolean;
     readonly output$?: Observable<string>;
-    readonly frontend?: { readonly title$: Observable<string>; readonly input$?: Observable<Buffer | string>; readonly xterm?: TerminalScreen };
+    readonly frontend?: {
+        readonly title$: Observable<string>;
+        readonly input$?: Observable<Buffer | string>;
+        readonly xterm?: TerminalScreen;
+        supportsBracketedPaste?(): boolean;
+        focus?(): void;
+    };
     readonly frontendReady$?: Observable<void>;
     readonly initialized$?: Observable<void>;
     readonly recoveryStateChangedHint?: { next(): void };
@@ -41,15 +47,19 @@ export interface Tab {
 
 export interface TerminalScreen {
     readonly rows: number;
+    readonly element?: HTMLElement;
     readonly buffer: {
         readonly active: {
             readonly type?: 'normal' | 'alternate';
             readonly baseY: number;
+            readonly viewportY?: number;
             readonly cursorY: number;
             getLine(index: number): { translateToString(trimRight: boolean): string } | undefined;
         };
     };
     onWriteParsed(listener: () => void): { dispose(): void };
+    scrollToBottom?(): void;
+    scrollToLine?(line: number): void;
 }
 
 interface Session {
@@ -87,7 +97,7 @@ export interface HostConfig {
     readonly changed$: Observable<void>;
     store: {
         hotkeys: Record<string, unknown>;
-        terminal: { fontFamily: string; fontSize: number; linePadding: number; cursor: string; cursorBlink: boolean; showTabProfileIcon: boolean };
+        terminal: { fontFamily: string; fontSize: number; linePadding: number; cursor: string; cursorBlink: boolean; showTabProfileIcon: boolean; hideTabIndex?: boolean };
     };
     save(): Promise<void>;
 }

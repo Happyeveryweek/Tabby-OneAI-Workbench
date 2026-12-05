@@ -44,6 +44,7 @@ const statusLabelsEn = {
     ready: 'Ready',
     waiting: 'Waiting',
     online: 'Online',
+    dormant: 'Waiting',
     error: 'Error',
     stopped: 'Exited',
     failed: 'Failed',
@@ -56,21 +57,13 @@ const statusLabelsZh = {
     ready: '就绪',
     waiting: '等待确认',
     online: '在线',
+    dormant: '等待恢复',
     error: '异常',
     stopped: '已退出',
     failed: '失败',
 } as const;
 
-const themeLabelsEn: Record<string, string> = {
-    light: 'Light',
-    dark: 'Dark',
-    bean: 'Sage Green',
-    lavender: 'Lavender',
-    mist: 'Mist Gray',
-    nord: 'Nordic Slate',
-    forest: 'Forest Night',
-    ink: 'Ink Night',
-};
+const themeLabelsEn: Record<string, string> = {};
 
 const hotkeyNamesEn: Record<string, string> = {
     'oneai-open-history': 'View session prompts',

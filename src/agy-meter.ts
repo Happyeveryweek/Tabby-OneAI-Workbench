@@ -1,7 +1,8 @@
-import { unwatchFile, watchFile } from 'node:fs';
+import { watch } from 'node:fs';
+import type { FSWatcher } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, posix, win32 } from 'node:path';
+import { basename, dirname, join, posix, win32 } from 'node:path';
 import { agyRuntimePaths, cliSessionHomes, detect, localReadPath, supportsAgyStatusSettings } from './commands';
 import type { Command, Project } from './commands';
 import type { AgyStatus } from './agy-status';
@@ -18,26 +19,129 @@ const safeId = (taskId: string) => taskId.replace(/[^a-zA-Z0-9._-]/g, '_');
 
 export function watchAgyMeterFile(resultFile: string, receive: (status: AgyStatus, fresh?: boolean) => void, minFreshMtimeMs = 0): () => void {
     let disposed = false;
-    let last = '';
-    const read = () => {
-        void Promise.all([
-            readFile(resultFile, 'utf8'),
-            minFreshMtimeMs > 0 ? stat(resultFile).catch(() => null) : Promise.resolve(null),
-        ]).then(([text, info]) => {
-            if (!disposed && text !== last) {
-                last = text;
-                const parsed = JSON.parse(text) as AgyStatus;
-                const stale = Boolean(minFreshMtimeMs > 0 && info && info.mtimeMs < minFreshMtimeMs);
-                if (stale && (parsed.activity === 'working' || parsed.activity === 'waiting')) {
+    let lastText = '';
+    let lastFresh = false;
+    let lastStatSig = '';
+    let inFlight = false;
+    let rerunPending = false;
+    let retryCount = 0;
+    let debounceTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const targetName = basename(resultFile).toLowerCase();
+
+    const scheduleRetry = () => {
+        if (disposed || retryTimer || retryCount >= 3) return;
+        retryCount++;
+        retryTimer = setTimeout(() => {
+            retryTimer = undefined;
+            void read(true);
+        }, 80);
+    };
+
+    const read = async (forceRead = false): Promise<void> => {
+        if (disposed) return;
+        if (inFlight) {
+            rerunPending = true;
+            return;
+        }
+        inFlight = true;
+        rerunPending = false;
+        try {
+            const info = await stat(resultFile).catch(() => null);
+            if (disposed || !info) return;
+            const statSig = `${info.mtimeMs}:${info.size}:${info.ino ?? 0}`;
+            const fresh = minFreshMtimeMs <= 0 || info.mtimeMs >= minFreshMtimeMs;
+            if (!forceRead && statSig === lastStatSig && fresh === lastFresh && lastText) {
+                return;
+            }
+            const text = await readFile(resultFile, 'utf8').catch(() => '');
+            if (disposed) return;
+            if (!text.trim()) {
+                scheduleRetry();
+                return;
+            }
+            let parsed: AgyStatus;
+            try {
+                parsed = JSON.parse(text) as AgyStatus;
+            } catch {
+                // Transient partial write before atomic replace completes; retry briefly without advancing lastStatSig.
+                scheduleRetry();
+                return;
+            }
+            retryCount = 0;
+            const changed = text !== lastText || (fresh && !lastFresh);
+            lastStatSig = statSig;
+            lastText = text;
+            lastFresh = fresh;
+            if (changed) {
+                if (!fresh && (parsed.activity === 'working' || parsed.activity === 'waiting')) {
                     parsed.activity = 'ready';
                 }
-                receive(parsed, !stale);
+                receive(parsed, fresh);
             }
-        }).catch(() => undefined);
+        } finally {
+            inFlight = false;
+            if (rerunPending && !disposed) {
+                rerunPending = false;
+                scheduleRead();
+            }
+        }
     };
-    watchFile(resultFile, { interval: 500, persistent: false }, read);
-    read();
-    return () => { disposed = true; unwatchFile(resultFile, read); };
+
+    const scheduleRead = () => {
+        if (disposed || debounceTimer) return;
+        debounceTimer = setTimeout(() => {
+            debounceTimer = undefined;
+            void read(false);
+        }, 40);
+    };
+
+    let dirWatcher: FSWatcher | undefined;
+    let pollTimer: ReturnType<typeof setInterval> | undefined;
+    const startPolling = (intervalMs: number) => {
+        if (pollTimer) clearInterval(pollTimer);
+        pollTimer = setInterval(() => {
+            if (disposed) return;
+            if (typeof document !== 'undefined' && document.hidden) return;
+            void read(false);
+        }, intervalMs);
+        if (typeof pollTimer.unref === 'function') pollTimer.unref();
+    };
+
+    try {
+        dirWatcher = watch(dirname(resultFile), { persistent: false }, (_eventType, filename) => {
+            if (!filename || filename.toString().toLowerCase() === targetName) scheduleRead();
+        });
+        dirWatcher.on('error', () => {
+            try { dirWatcher?.close(); } catch {}
+            dirWatcher = undefined;
+            if (!disposed) startPolling(1500);
+        });
+        startPolling(5000);
+    } catch {
+        startPolling(1500);
+    }
+
+    const onVisibility = () => {
+        if (!disposed && typeof document !== 'undefined' && !document.hidden) {
+            scheduleRead();
+        }
+    };
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', onVisibility);
+    }
+
+    void read(false);
+    return () => {
+        disposed = true;
+        if (debounceTimer) clearTimeout(debounceTimer);
+        if (retryTimer) clearTimeout(retryTimer);
+        if (pollTimer) clearInterval(pollTimer);
+        try { dirWatcher?.close(); } catch {}
+        if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+            document.removeEventListener('visibilitychange', onVisibility);
+        }
+    };
 }
 
 export function extractMeterSettingsArg(options: { command?: string; args?: string[] } | undefined): string | undefined {

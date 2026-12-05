@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { open, readFile, readdir, stat } from 'node:fs/promises';
 import { posix, win32 } from 'node:path';
 import { promisify } from 'node:util';
@@ -22,6 +23,7 @@ export interface CliSession {
     distro?: string;
     promptFile?: string;
     wireFile?: string;
+    subWireFiles?: string[];
     stateFile?: string;
     dataDirectory?: string;
     directoryId?: string;
@@ -258,19 +260,94 @@ function inferContextWindow(model: string | undefined): number | undefined {
     return undefined;
 }
 
+function lruSet<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
+    if (map.has(key)) map.delete(key);
+    else if (map.size >= max) map.delete(map.keys().next().value!);
+    map.set(key, value);
+}
+
+async function readSliceHash(file: string, start: number, length: number): Promise<string> {
+    if (length <= 0 || start < 0) return '';
+    const handle = await open(file, 'r');
+    try {
+        const buf = Buffer.allocUnsafe(length);
+        const { bytesRead } = await handle.read(buf, 0, length, start);
+        if (bytesRead <= 0) return '';
+        return createHash('sha1').update(buf.subarray(0, bytesRead)).digest('hex');
+    } finally { await handle.close(); }
+}
+
+const maxKeyTotalsBudget = 4096;
+const overBudgetFullReparseMs = 15_000;
+
+interface DetailParseState {
+    keyTotals: Map<string | number, number>;
+    budgetExceeded: boolean;
+    totalTokens: number;
+    lastEntryDate: number;
+    lastEntryModel?: string;
+    lastContextTokens: number;
+    explicitModel?: string;
+    explicitEffort?: string;
+    explicitContext?: SessionDetails['context'];
+    hasError?: boolean;
+}
+
+interface DetailStreamState extends DetailParseState {
+    mtimeMs: number;
+    size: number;
+    ino: number;
+    headHash: string;
+    tailHash: string;
+    byteOffset: number;
+    fullReparseAt: number;
+    snapshot: SessionDetails;
+}
+
+function buildDetailSnapshot(state: DetailParseState): SessionDetails {
+    const detail: SessionDetails = {};
+    if (state.explicitModel) detail.model = state.explicitModel;
+    if (state.explicitEffort !== undefined) detail.effort = state.explicitEffort;
+    if (state.hasError !== undefined) detail.hasError = state.hasError;
+    if (state.totalTokens > 0) {
+        if (!detail.model && state.lastEntryModel && state.lastEntryModel !== '未知模型') {
+            detail.model = state.lastEntryModel;
+        }
+        detail.tokens = state.totalTokens;
+    }
+    if (state.explicitContext) {
+        detail.context = { ...state.explicitContext };
+    } else if (state.lastContextTokens > 0) {
+        const window = inferContextWindow(detail.model);
+        const percent = window ? Math.min(100, Math.max(0, (state.lastContextTokens / window) * 100)) : undefined;
+        detail.context = { tokens: state.lastContextTokens, window, percent };
+    }
+    return detail;
+}
+
 export class CliHistory {
     private readonly usageCache = new Map<string, { mtime: number; size: number; entries: UsageEntry[]; detail: SessionDetails }>();
+    private readonly detailStreamCache = new Map<string, DetailStreamState>();
     private readonly sessionFileCache = new Map<string, { mtime: number; session: CliSession | null }>();
+    private readonly agyMetaCache = new Map<string, { mtimeMs: number; size: number; meta: any }>();
     private readonly agyHistoryCache = new Map<string, { mtime: number; size: number; items: Map<string, { cwd: string; title: string; updatedAt: number }> }>();
     private readonly agyDbCache = new Map<string, { sig: string; rows: AgySummaryRow[] }>();
     private readonly agyDbPending = new Map<string, Promise<AgySummaryRow[]>>();
+    private readonly openCodeListCache = new Map<string, { time: number; rows: CliSession[] }>();
+    private readonly openCodeListPending = new Map<string, Promise<CliSession[]>>();
+    private cacheGen = 0;
 
     constructor(private readonly directories = new CliDirectories()) {}
 
     clearCache(): void {
+        this.cacheGen++;
         this.sessionFileCache.clear();
+        this.agyMetaCache.clear();
         this.agyHistoryCache.clear();
         this.agyDbCache.clear();
+        this.agyDbPending.clear();
+        this.openCodeListCache.clear();
+        this.openCodeListPending.clear();
     }
 
     async list(project: Project, limit: number, available: (name: string) => Promise<boolean>): Promise<CliSession[]> {
@@ -348,7 +425,323 @@ export class CliHistory {
     }
 
     async details(session: CliSession): Promise<SessionDetails | undefined> {
-        return (await this.readUsage(session))?.detail;
+        const { executable } = session;
+        if (executable === 'grok' || executable === 'opencode' || executable === 'copilot') {
+            return (await this.readUsage(session))?.detail;
+        }
+        return this.readDetailStream(session);
+    }
+
+    private resolveStreamFile(session: CliSession): string | undefined {
+        const { executable } = session;
+        if (executable === 'agy') {
+            return session.wireFile ?? (session.promptFile && win32.join(win32.dirname(session.promptFile), 'brain', session.id, '.system_generated', 'logs', 'transcript.jsonl'));
+        }
+        if (executable === 'kimi') {
+            return session.wireFile ?? (session.promptFile && win32.join(win32.dirname(session.promptFile), 'wire.jsonl'));
+        }
+        return session.promptFile;
+    }
+
+    private applyDetailItem(executable: 'agy' | 'pi' | 'claude' | 'kimi', item: any, state: DetailParseState): void {
+        const message = item.message;
+        const date = when(item.timestamp ?? item.time ?? item.created_at ?? message?.timestamp);
+        let entryKey: string | number | undefined;
+        let entryModel: string | undefined;
+        let entryTokens = 0;
+
+        if (executable === 'agy') {
+            if (typeof item.status === 'string') state.hasError = item.status === 'ERROR';
+            if (date !== undefined) {
+                if (typeof item.step_index === 'number') entryKey = item.step_index;
+                entryModel = clip(item.model) || '未知模型';
+                entryTokens = tokens(item.input_tokens) + tokens(item.cache_read_tokens) + tokens(item.output_tokens);
+            }
+        } else if (executable === 'pi') {
+            if (item.type === 'model_change' && typeof item.modelId === 'string') {
+                state.explicitModel = clip(item.modelId) || state.explicitModel;
+            } else if (item.type === 'thinking_level_change' && typeof item.thinkingLevel === 'string') {
+                const lvl = clip(item.thinkingLevel);
+                state.explicitEffort = lvl && lvl !== 'off' ? lvl : undefined;
+            } else if (item.type === 'message' && message?.role === 'user') {
+                state.hasError = false;
+            } else if (item.type === 'message' && message?.role === 'assistant') {
+                if (message.stopReason === 'aborted' || isAbortMessage(message.errorMessage)) {
+                    state.hasError = false;
+                } else {
+                    state.hasError = message.stopReason === 'error' || Boolean(message.errorMessage);
+                }
+                if (typeof message.model === 'string') state.explicitModel = clip(message.model) || state.explicitModel;
+                if (typeof message.thinkingLevel === 'string') {
+                    const lvl = clip(message.thinkingLevel);
+                    state.explicitEffort = lvl && lvl !== 'off' ? lvl : undefined;
+                }
+                if (message.usage && date !== undefined) {
+                    const data = message.usage;
+                    const input = tokens(data.input) + tokens(data.cacheWrite);
+                    const cached = tokens(data.cacheRead);
+                    const output = tokens(data.output);
+                    const turnTokens = tokens(data.totalTokens) || (input + cached + output);
+                    if (turnTokens > 0 && message.stopReason !== 'aborted') state.lastContextTokens = turnTokens;
+                    entryModel = clip(message.model) || state.explicitModel || '未知模型';
+                    entryTokens = input + cached + output;
+                }
+            }
+        } else if (executable === 'claude') {
+            if (item.type === 'user' && !item.isMeta) {
+                state.hasError = false;
+            } else if (item.type === 'system' && item.subtype === 'api_error') {
+                state.hasError = true;
+            } else if (item.type === 'assistant' && !item.isSidechain) {
+                if (message?.stop_reason === 'aborted' || isAbortMessage(item.error)) {
+                    state.hasError = false;
+                } else {
+                    state.hasError = Boolean(item.isApiErrorMessage || item.error || message?.stop_reason === 'error');
+                }
+                if (message?.usage && date !== undefined) {
+                    const data = message.usage;
+                    if (message.id) entryKey = message.id;
+                    if (typeof message.model === 'string') state.explicitModel = clip(message.model) || state.explicitModel;
+                    const input = tokens(data.input_tokens) + tokens(data.cache_creation_input_tokens);
+                    const cached = tokens(data.cache_read_input_tokens);
+                    const output = tokens(data.output_tokens);
+                    if (input + cached + output > 0) state.lastContextTokens = input + cached + output;
+                    entryModel = clip(message.model) || '未知模型';
+                    entryTokens = input + cached + output;
+                }
+            }
+        } else if (executable === 'kimi') {
+            if (item.type === 'llm.request' || item.type === 'turn.cancel' || item.type === 'turn.cancelled' || item.type === 'turn.aborted' || item.type === 'turn.interrupted') {
+                state.hasError = false;
+                if (typeof item.model === 'string') state.explicitModel = clip(item.model) || state.explicitModel;
+                if ('thinkingEffort' in item) state.explicitEffort = clip(item.thinkingEffort) || undefined;
+            } else if (item.type === 'turn.fail' || item.type === 'llm.error' || item.type === 'error' || item.message?.type === 'Error') {
+                const errMsg = item.error ?? item.reason ?? item.message?.error ?? item.message?.message;
+                state.hasError = !(item.cancelled || item.aborted || isAbortMessage(errMsg));
+            }
+            if (item.type === 'usage.record' && item.usage && date !== undefined) {
+                state.hasError = false;
+                const data = item.usage;
+                if (typeof item.model === 'string') state.explicitModel = clip(item.model) || state.explicitModel;
+                entryKey = typeof item.id === 'string' ? item.id : `usage:${date}:${item.model}`;
+                const input = tokens(data.inputOther) + tokens(data.inputCacheCreation);
+                const cached = tokens(data.inputCacheRead);
+                const output = tokens(data.output);
+                if (input + cached + output > 0) state.lastContextTokens = input + cached + output;
+                entryModel = clip(item.model) || '未知模型';
+                entryTokens = input + cached + output;
+            } else if (item.message?.type === 'StatusUpdate') {
+                const status = item.message.payload;
+                const ratio = status?.context_usage;
+                if (typeof ratio === 'number' && ratio >= 0 && ratio <= 1) state.explicitContext = {
+                    percent: ratio * 100, tokens: tokens(status.context_tokens) || undefined, window: tokens(status.max_context_tokens) || undefined,
+                };
+                const data = status?.token_usage;
+                if (data && typeof status.message_id === 'string' && date !== undefined) {
+                    entryKey = status.message_id;
+                    const input = tokens(data.input_other) + tokens(data.input_cache_creation);
+                    const cached = tokens(data.input_cache_read);
+                    const output = tokens(data.output);
+                    if (input + cached + output > 0) state.lastContextTokens = input + cached + output;
+                    entryModel = '未知模型';
+                    entryTokens = input + cached + output;
+                }
+            }
+        }
+
+        if (entryTokens > 0 && date !== undefined) {
+            if (entryKey !== undefined) {
+                const prev = state.keyTotals.get(entryKey);
+                if (prev !== undefined) {
+                    state.totalTokens += entryTokens - prev;
+                    state.keyTotals.set(entryKey, entryTokens);
+                } else {
+                    state.totalTokens += entryTokens;
+                    state.keyTotals.set(entryKey, entryTokens);
+                    if (state.keyTotals.size > maxKeyTotalsBudget) {
+                        state.budgetExceeded = true;
+                    }
+                }
+            } else {
+                state.totalTokens += entryTokens;
+            }
+            if (date >= state.lastEntryDate) {
+                state.lastEntryDate = date;
+                state.lastEntryModel = entryModel;
+            }
+        }
+    }
+
+    private async readDetailStream(session: CliSession): Promise<SessionDetails | undefined> {
+        const { executable } = session;
+        if (executable !== 'agy' && executable !== 'pi' && executable !== 'claude' && executable !== 'kimi') return;
+        const file = this.resolveStreamFile(session);
+        if (!file) return;
+        const info = await stat(file).catch(() => undefined);
+        const cached = this.detailStreamCache.get(file);
+        if (!info) {
+            this.detailStreamCache.delete(file);
+            return undefined;
+        }
+        const ino = Number(info.ino ?? 0);
+        if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size && cached.ino === ino) {
+            return { ...cached.snapshot };
+        }
+        const now = Date.now();
+        if (cached && cached.budgetExceeded && now - cached.fullReparseAt < overBudgetFullReparseMs) {
+            return { ...cached.snapshot };
+        }
+        const headLen = Math.min(256, info.size);
+        let headHash: string;
+        try {
+            headHash = await readSliceHash(file, 0, headLen);
+        } catch {
+            return cached ? { ...cached.snapshot } : undefined;
+        }
+        let tailMatches = false;
+        if (cached && !cached.budgetExceeded && cached.ino === ino && cached.headHash === headHash && info.size > cached.size && info.size >= cached.byteOffset) {
+            if (cached.byteOffset === 0) {
+                tailMatches = true;
+            } else {
+                const tailStart = Math.max(0, cached.byteOffset - 256);
+                const tailLen = cached.byteOffset - tailStart;
+                try {
+                    const currentTailHash = await readSliceHash(file, tailStart, tailLen);
+                    tailMatches = currentTailHash === cached.tailHash;
+                } catch {
+                    return { ...cached.snapshot };
+                }
+            }
+        }
+        const incremental = Boolean(
+            cached
+            && !cached.budgetExceeded
+            && tailMatches,
+        );
+        const state: DetailStreamState = incremental && cached
+            ? {
+                mtimeMs: info.mtimeMs,
+                size: info.size,
+                ino,
+                headHash,
+                tailHash: cached.tailHash,
+                byteOffset: cached.byteOffset,
+                keyTotals: new Map(cached.keyTotals),
+                budgetExceeded: false,
+                totalTokens: cached.totalTokens,
+                lastEntryDate: cached.lastEntryDate,
+                lastEntryModel: cached.lastEntryModel,
+                lastContextTokens: cached.lastContextTokens,
+                explicitModel: cached.explicitModel,
+                explicitEffort: cached.explicitEffort,
+                explicitContext: cached.explicitContext ? { ...cached.explicitContext } : undefined,
+                hasError: cached.hasError,
+                fullReparseAt: cached.fullReparseAt,
+                snapshot: cached.snapshot,
+            }
+            : {
+                mtimeMs: info.mtimeMs,
+                size: info.size,
+                ino,
+                headHash,
+                tailHash: '',
+                byteOffset: 0,
+                keyTotals: new Map<string | number, number>(),
+                budgetExceeded: false,
+                totalTokens: 0,
+                lastEntryDate: -Infinity,
+                lastEntryModel: undefined,
+                lastContextTokens: 0,
+                explicitModel: undefined,
+                explicitEffort: undefined,
+                explicitContext: undefined,
+                hasError: undefined,
+                fullReparseAt: now,
+                snapshot: {},
+            };
+
+        if (!incremental && executable === 'kimi' && session.stateFile) {
+            const kState = await readJson(session.stateFile);
+            const stateModel = clip(kState?.model ?? kState?.modelName ?? kState?.currentModel);
+            if (stateModel) state.explicitModel = stateModel;
+        }
+
+        const startOffset = incremental ? state.byteOffset : 0;
+        let consumedBytes = startOffset;
+        let carry: Buffer = Buffer.alloc(0);
+        let readFailed = false;
+        const reader = createReadStream(file, { start: startOffset });
+        try {
+            for await (const chunk of reader as AsyncIterable<Buffer>) {
+                const buf = carry.length ? Buffer.concat([carry, chunk]) : chunk;
+                let pos = 0;
+                while (true) {
+                    const nl = buf.indexOf(0x0a, pos);
+                    if (nl < 0) break;
+                    const lineBuf = buf.subarray(pos, nl);
+                    consumedBytes += (nl - pos) + 1;
+                    pos = nl + 1;
+                    const record = json(lineBuf.toString('utf8'));
+                    if (record) this.applyDetailItem(executable, record, state);
+                }
+                carry = pos < buf.length ? Buffer.from(buf.subarray(pos)) : Buffer.alloc(0);
+            }
+        } catch {
+            readFailed = true;
+        } finally {
+            reader.destroy();
+        }
+
+        const postInfo = await stat(file).catch(() => undefined);
+        if (readFailed || !postInfo || postInfo.mtimeMs !== info.mtimeMs || postInfo.size !== info.size || Number(postInfo.ino ?? 0) !== ino) {
+            return cached ? { ...cached.snapshot } : undefined;
+        }
+
+        state.byteOffset = consumedBytes;
+        if (consumedBytes > 0) {
+            const nextTailStart = Math.max(0, consumedBytes - 256);
+            const nextTailLen = consumedBytes - nextTailStart;
+            try {
+                state.tailHash = await readSliceHash(file, nextTailStart, nextTailLen);
+            } catch {
+                return cached ? { ...cached.snapshot } : undefined;
+            }
+        } else {
+            state.tailHash = '';
+        }
+
+        // Evaluate a complete trailing line without newline for the returned snapshot without advancing byteOffset,
+        // so half-written lines are safely re-read once finished.
+        let snapshotState: DetailParseState = state;
+        if (carry.length) {
+            const tailRecord = json(carry.toString('utf8'));
+            if (tailRecord) {
+                const tempState: DetailParseState = {
+                    keyTotals: new Map(state.keyTotals),
+                    budgetExceeded: state.budgetExceeded,
+                    totalTokens: state.totalTokens,
+                    lastEntryDate: state.lastEntryDate,
+                    lastEntryModel: state.lastEntryModel,
+                    lastContextTokens: state.lastContextTokens,
+                    explicitModel: state.explicitModel,
+                    explicitEffort: state.explicitEffort,
+                    explicitContext: state.explicitContext ? { ...state.explicitContext } : undefined,
+                    hasError: state.hasError,
+                };
+                this.applyDetailItem(executable, tailRecord, tempState);
+                snapshotState = tempState;
+            }
+        }
+
+        const snapshot = buildDetailSnapshot(snapshotState);
+        if (state.budgetExceeded) {
+            // Release map memory past budget; subsequent updates perform rate-limited exact full re-parse.
+            state.keyTotals.clear();
+            state.fullReparseAt = now;
+        }
+        state.snapshot = snapshot;
+        lruSet(this.detailStreamCache, file, state, 128);
+        return { ...snapshot };
     }
 
     private async readUsage(session: CliSession) {
@@ -356,16 +749,22 @@ export class CliHistory {
         if (executable === 'grok') return this.readGrokUsage(session);
         if (executable === 'opencode') return this.readOpenCodeUsage(session);
         if (executable === 'copilot') return this.readCopilotUsage(session);
-        const file = executable === 'agy'
-            ? session.wireFile ?? (session.promptFile && win32.join(win32.dirname(session.promptFile), 'brain', session.id, '.system_generated', 'logs', 'transcript.jsonl'))
-            : executable === 'kimi'
-            ? session.wireFile ?? (session.promptFile && win32.join(win32.dirname(session.promptFile), 'wire.jsonl'))
-            : session.promptFile;
+        const file = this.resolveStreamFile(session);
         if (!file || (executable !== 'agy' && executable !== 'pi' && executable !== 'claude' && executable !== 'kimi')) return;
-        const info = await stat(file).catch(() => undefined);
-        if (!info) return;
-        const cached = this.usageCache.get(file);
-        if (cached?.mtime === info.mtimeMs && cached.size === info.size) return cached;
+        const subFiles = executable === 'agy' && session.subWireFiles?.length ? session.subWireFiles : [];
+        const [info, ...subInfos] = await Promise.all([
+            stat(file).catch(() => undefined),
+            ...subFiles.map(sub => stat(sub).catch(() => undefined)),
+        ]);
+        const existingSubs = subFiles
+            .map((sub, idx) => (subInfos[idx] ? { file: sub, info: subInfos[idx]! } : undefined))
+            .filter((item): item is { file: string; info: NonNullable<typeof info> } => Boolean(item));
+        if (!info && !existingSubs.length) return;
+        const combinedMtime = Math.max(info?.mtimeMs ?? 0, ...existingSubs.map(s => s.info.mtimeMs));
+        const combinedSize = (info?.size ?? 0) + existingSubs.reduce((sum, s) => sum + s.info.size, 0);
+        const cacheKey = existingSubs.length ? `${file}#subs:${existingSubs.length}` : file;
+        const cached = this.usageCache.get(cacheKey);
+        if (cached?.mtime === combinedMtime && cached.size === combinedSize) return cached;
         const entries = new Map<string | number, UsageEntry>();
         const detail: SessionDetails = {};
         if (executable === 'kimi' && session.stateFile) {
@@ -374,110 +773,132 @@ export class CliHistory {
             if (stateModel) detail.model = stateModel;
         }
         let lastContextTokens = 0;
-        for await (const item of jsonLines(file)) {
-            const message = item.message;
-            let entry: UsageEntry | undefined;
-            let key: string | number = entries.size;
-            const date = when(item.timestamp ?? item.time ?? item.created_at ?? message?.timestamp);
-            if (executable === 'agy') {
-                if (typeof item.status === 'string') detail.hasError = item.status === 'ERROR';
-                if (date !== undefined) {
-                    if (typeof item.step_index === 'number') key = item.step_index;
-                    entry = { date, model: clip(item.model) || '未知模型', input: tokens(item.input_tokens),
-                        cached: tokens(item.cache_read_tokens), output: tokens(item.output_tokens) };
-                }
-            } else if (executable === 'pi') {
-                if (item.type === 'model_change' && typeof item.modelId === 'string') {
-                    detail.model = clip(item.modelId) || detail.model;
-                } else if (item.type === 'thinking_level_change' && typeof item.thinkingLevel === 'string') {
-                    const lvl = clip(item.thinkingLevel);
-                    detail.effort = lvl && lvl !== 'off' ? lvl : undefined;
-                } else if (item.type === 'message' && message?.role === 'user') {
-                    detail.hasError = false;
-                } else if (item.type === 'message' && message?.role === 'assistant') {
-                    if (message.stopReason === 'aborted' || isAbortMessage(message.errorMessage)) {
-                        detail.hasError = false;
-                    } else {
-                        detail.hasError = message.stopReason === 'error' || Boolean(message.errorMessage);
+        if (info) {
+            for await (const item of jsonLines(file)) {
+                const message = item.message;
+                let entry: UsageEntry | undefined;
+                let key: string | number = entries.size;
+                const date = when(item.timestamp ?? item.time ?? item.created_at ?? message?.timestamp);
+                if (executable === 'agy') {
+                    if (typeof item.status === 'string') detail.hasError = item.status === 'ERROR';
+                    const rowModel = clip(item.model);
+                    if (rowModel) detail.model = rowModel;
+                    if (date !== undefined) {
+                        if (typeof item.step_index === 'number') key = item.step_index;
+                        entry = { date, model: rowModel || detail.model || '未知模型', input: tokens(item.input_tokens),
+                            cached: tokens(item.cache_read_tokens), output: tokens(item.output_tokens) };
                     }
-                    if (typeof message.model === 'string') detail.model = clip(message.model) || detail.model;
-                    if (typeof message.thinkingLevel === 'string') {
-                        const lvl = clip(message.thinkingLevel);
+                } else if (executable === 'pi') {
+                    if (item.type === 'model_change' && typeof item.modelId === 'string') {
+                        detail.model = clip(item.modelId) || detail.model;
+                    } else if (item.type === 'thinking_level_change' && typeof item.thinkingLevel === 'string') {
+                        const lvl = clip(item.thinkingLevel);
                         detail.effort = lvl && lvl !== 'off' ? lvl : undefined;
-                    }
-                    if (message.usage && date !== undefined) {
-                        const data = message.usage;
-                        const input = tokens(data.input) + tokens(data.cacheWrite);
-                        const cached = tokens(data.cacheRead);
-                        const output = tokens(data.output);
-                        const turnTokens = tokens(data.totalTokens) || (input + cached + output);
-                        if (turnTokens > 0 && message.stopReason !== 'aborted') lastContextTokens = turnTokens;
-                        entry = { date, model: clip(message.model) || detail.model || '未知模型', input, cached, output };
-                    }
-                }
-            } else if (executable === 'claude') {
-                if (item.type === 'user' && !item.isMeta) {
-                    detail.hasError = false;
-                } else if (item.type === 'system' && item.subtype === 'api_error') {
-                    detail.hasError = true;
-                } else if (item.type === 'assistant' && !item.isSidechain) {
-                    if (message?.stop_reason === 'aborted' || isAbortMessage(item.error)) {
+                    } else if (item.type === 'message' && message?.role === 'user') {
                         detail.hasError = false;
-                    } else {
-                        detail.hasError = Boolean(item.isApiErrorMessage || item.error || message?.stop_reason === 'error');
-                    }
-                    if (message?.usage && date !== undefined) {
-                        const data = message.usage;
-                        if (message.id) key = message.id;
+                    } else if (item.type === 'message' && message?.role === 'assistant') {
+                        if (message.stopReason === 'aborted' || isAbortMessage(message.errorMessage)) {
+                            detail.hasError = false;
+                        } else {
+                            detail.hasError = message.stopReason === 'error' || Boolean(message.errorMessage);
+                        }
                         if (typeof message.model === 'string') detail.model = clip(message.model) || detail.model;
-                        const input = tokens(data.input_tokens) + tokens(data.cache_creation_input_tokens);
-                        const cached = tokens(data.cache_read_input_tokens);
-                        const output = tokens(data.output_tokens);
-                        if (input + cached + output > 0) lastContextTokens = input + cached + output;
-                        entry = { date, model: clip(message.model) || '未知模型', input, cached, output };
+                        if (typeof message.thinkingLevel === 'string') {
+                            const lvl = clip(message.thinkingLevel);
+                            detail.effort = lvl && lvl !== 'off' ? lvl : undefined;
+                        }
+                        if (message.usage && date !== undefined) {
+                            const data = message.usage;
+                            const input = tokens(data.input) + tokens(data.cacheWrite);
+                            const cached = tokens(data.cacheRead);
+                            const output = tokens(data.output);
+                            const turnTokens = tokens(data.totalTokens) || (input + cached + output);
+                            if (turnTokens > 0 && message.stopReason !== 'aborted') lastContextTokens = turnTokens;
+                            entry = { date, model: clip(message.model) || detail.model || '未知模型', input, cached, output };
+                        }
                     }
-                }
-            } else if (executable === 'kimi') {
-                if (item.type === 'llm.request' || item.type === 'turn.cancel' || item.type === 'turn.cancelled' || item.type === 'turn.aborted' || item.type === 'turn.interrupted') {
-                    detail.hasError = false;
-                    if (typeof item.model === 'string') detail.model = clip(item.model) || detail.model;
-                    if ('thinkingEffort' in item) detail.effort = clip(item.thinkingEffort) || undefined;
-                } else if (item.type === 'turn.fail' || item.type === 'llm.error' || item.type === 'error' || item.message?.type === 'Error') {
-                    const errMsg = item.error ?? item.reason ?? item.message?.error ?? item.message?.message;
-                    detail.hasError = !(item.cancelled || item.aborted || isAbortMessage(errMsg));
-                }
-                if (item.type === 'usage.record' && item.usage && date !== undefined) {
-                    detail.hasError = false;
-                    const data = item.usage;
-                    if (typeof item.model === 'string') detail.model = clip(item.model) || detail.model;
-                    key = typeof item.id === 'string' ? item.id : `usage:${date}:${item.model}`;
-                    const input = tokens(data.inputOther) + tokens(data.inputCacheCreation);
-                    const cached = tokens(data.inputCacheRead);
-                    const output = tokens(data.output);
-                    if (input + cached + output > 0) lastContextTokens = input + cached + output;
-                    entry = { date, model: clip(item.model) || '未知模型', input, cached, output };
-                } else if (item.message?.type === 'StatusUpdate') {
-                    // Legacy wire persists the same StatusUpdate fields used by wire mode.
-                    const status = item.message.payload;
-                    const ratio = status?.context_usage;
-                    if (typeof ratio === 'number' && ratio >= 0 && ratio <= 1) detail.context = {
-                        percent: ratio * 100, tokens: tokens(status.context_tokens) || undefined, window: tokens(status.max_context_tokens) || undefined,
-                    };
-                    const data = status?.token_usage;
-                    if (data && typeof status.message_id === 'string' && date !== undefined) {
-                        key = status.message_id;
-                        const input = tokens(data.input_other) + tokens(data.input_cache_creation);
-                        const cached = tokens(data.input_cache_read);
+                } else if (executable === 'claude') {
+                    if (item.type === 'user' && !item.isMeta) {
+                        detail.hasError = false;
+                    } else if (item.type === 'system' && item.subtype === 'api_error') {
+                        detail.hasError = true;
+                    } else if (item.type === 'assistant' && !item.isSidechain) {
+                        if (message?.stop_reason === 'aborted' || isAbortMessage(item.error)) {
+                            detail.hasError = false;
+                        } else {
+                            detail.hasError = Boolean(item.isApiErrorMessage || item.error || message?.stop_reason === 'error');
+                        }
+                        if (message?.usage && date !== undefined) {
+                            const data = message.usage;
+                            if (message.id) key = message.id;
+                            if (typeof message.model === 'string') detail.model = clip(message.model) || detail.model;
+                            const input = tokens(data.input_tokens) + tokens(data.cache_creation_input_tokens);
+                            const cached = tokens(data.cache_read_input_tokens);
+                            const output = tokens(data.output_tokens);
+                            if (input + cached + output > 0) lastContextTokens = input + cached + output;
+                            entry = { date, model: clip(message.model) || '未知模型', input, cached, output };
+                        }
+                    }
+                } else if (executable === 'kimi') {
+                    if (item.type === 'llm.request' || item.type === 'turn.cancel' || item.type === 'turn.cancelled' || item.type === 'turn.aborted' || item.type === 'turn.interrupted') {
+                        detail.hasError = false;
+                        if (typeof item.model === 'string') detail.model = clip(item.model) || detail.model;
+                        if ('thinkingEffort' in item) detail.effort = clip(item.thinkingEffort) || undefined;
+                    } else if (item.type === 'turn.fail' || item.type === 'llm.error' || item.type === 'error' || item.message?.type === 'Error') {
+                        const errMsg = item.error ?? item.reason ?? item.message?.error ?? item.message?.message;
+                        detail.hasError = !(item.cancelled || item.aborted || isAbortMessage(errMsg));
+                    }
+                    if (item.type === 'usage.record' && item.usage && date !== undefined) {
+                        detail.hasError = false;
+                        const data = item.usage;
+                        if (typeof item.model === 'string') detail.model = clip(item.model) || detail.model;
+                        key = typeof item.id === 'string' ? item.id : `usage:${date}:${item.model}`;
+                        const input = tokens(data.inputOther) + tokens(data.inputCacheCreation);
+                        const cached = tokens(data.inputCacheRead);
                         const output = tokens(data.output);
                         if (input + cached + output > 0) lastContextTokens = input + cached + output;
-                        entry = { date, model: '未知模型', input: tokens(data.input_other) + tokens(data.input_cache_creation),
-                            cached: tokens(data.input_cache_read), output: tokens(data.output) };
+                        entry = { date, model: clip(item.model) || '未知模型', input, cached, output };
+                    } else if (item.message?.type === 'StatusUpdate') {
+                        // Legacy wire persists the same StatusUpdate fields used by wire mode.
+                        const status = item.message.payload;
+                        const ratio = status?.context_usage;
+                        if (typeof ratio === 'number' && ratio >= 0 && ratio <= 1) detail.context = {
+                            percent: ratio * 100, tokens: tokens(status.context_tokens) || undefined, window: tokens(status.max_context_tokens) || undefined,
+                        };
+                        const data = status?.token_usage;
+                        if (data && typeof status.message_id === 'string' && date !== undefined) {
+                            key = status.message_id;
+                            const input = tokens(data.input_other) + tokens(data.input_cache_creation);
+                            const cached = tokens(data.input_cache_read);
+                            const output = tokens(data.output);
+                            if (input + cached + output > 0) lastContextTokens = input + cached + output;
+                            entry = { date, model: '未知模型', input: tokens(data.input_other) + tokens(data.input_cache_creation),
+                                cached: tokens(data.input_cache_read), output: tokens(data.output) };
+                        }
                     }
+                }
+                if (entry && entry.input + entry.cached + entry.output > 0) entries.set(key, entry);
+            }
+        }
+        if (executable === 'agy' && existingSubs.length) {
+            for (let subIdx = 0; subIdx < existingSubs.length; subIdx++) {
+                let subModel = detail.model;
+                let subSeq = 0;
+                for await (const item of jsonLines(existingSubs[subIdx].file)) {
+                    const rowModel = clip(item.model);
+                    if (rowModel) subModel = rowModel;
+                    const date = when(item.timestamp ?? item.time ?? item.created_at ?? item.message?.timestamp);
+                    if (date === undefined) continue;
+                    const input = tokens(item.input_tokens);
+                    const cached = tokens(item.cache_read_tokens);
+                    const output = tokens(item.output_tokens);
+                    if (input + cached + output <= 0) continue;
+                    const subKey = `sub:${subIdx}:${typeof item.step_index === 'number' ? item.step_index : subSeq++}`;
+                    entries.set(subKey, { date, model: rowModel || subModel || '未知模型', input, cached, output });
                 }
             }
-            if (entry && entry.input + entry.cached + entry.output > 0) entries.set(key, entry);
         }
-        const result = { mtime: info.mtimeMs, size: info.size, entries: [...entries.values()].sort((a, b) => a.date - b.date), detail };
+        const result = { mtime: combinedMtime, size: combinedSize, entries: [...entries.values()].sort((a, b) => a.date - b.date), detail };
         const last = result.entries.at(-1);
         if (last) {
             if (!detail.model) detail.model = last.model === '未知模型' ? undefined : last.model;
@@ -488,8 +909,7 @@ export class CliHistory {
             const percent = window ? Math.min(100, Math.max(0, (lastContextTokens / window) * 100)) : undefined;
             detail.context = { tokens: lastContextTokens, window, percent };
         }
-        if (this.usageCache.size >= 256) this.usageCache.delete(this.usageCache.keys().next().value!);
-        this.usageCache.set(file, result);
+        lruSet(this.usageCache, cacheKey, result, 64);
         return result;
     }
 
@@ -519,20 +939,19 @@ export class CliHistory {
                     const lines = await sample(localFile);
                     const meta = json(lines[0]);
                     if (meta?.type !== 'session' || !isId(meta.id) || typeof meta.cwd !== 'string') {
-                        this.sessionFileCache.set(localFile, { mtime: info.mtimeMs, session: null });
+                        lruSet(this.sessionFileCache, localFile, { mtime: info.mtimeMs, session: null }, 512);
                         continue;
                     }
                     const records = lines.map(json);
                     const first = records.find(item => item?.type === 'message' && item.message?.role === 'user');
                     const title = clip(records.filter(item => item?.type === 'session_info').at(-1)?.name) || clip(messageText(first?.message?.content));
                     if (!title) {
-                        this.sessionFileCache.set(localFile, { mtime: info.mtimeMs, session: null });
+                        lruSet(this.sessionFileCache, localFile, { mtime: info.mtimeMs, session: null }, 512);
                         continue;
                     }
                     const session: CliSession = { id: meta.id, cwd: meta.cwd, title, executable: 'pi', args: ['--session', nativeFile],
                         promptFile: localFile, updatedAt: info.mtimeMs };
-                    if (this.sessionFileCache.size >= 512) this.sessionFileCache.delete(this.sessionFileCache.keys().next().value!);
-                    this.sessionFileCache.set(localFile, { mtime: info.mtimeMs, session });
+                    lruSet(this.sessionFileCache, localFile, { mtime: info.mtimeMs, session }, 512);
                     if (withinProject(meta.cwd, project.directory, project.distro)) results.push(session);
                 } catch { /* The CLI may still be writing or rotating the file. */ }
             }
@@ -554,6 +973,7 @@ export class CliHistory {
         const pendingKey = `${dbFile}|${sig}`;
         let pending = this.agyDbPending.get(pendingKey);
         if (!pending) {
+            const gen = this.cacheGen;
             pending = (async () => {
                 if (!distro) {
                     const direct = queryAgyDbInProcess(dbFile);
@@ -563,22 +983,34 @@ export class CliHistory {
                 return queryAgyDbSubprocess(nativeDbPath, distro);
             })().then(rows => {
                 if (rows !== undefined) {
-                    this.agyDbCache.set(dbFile, { sig, rows });
+                    if (this.cacheGen === gen) lruSet(this.agyDbCache, dbFile, { sig, rows }, 16);
                     return rows;
                 }
                 return [];
             }).finally(() => {
-                this.agyDbPending.delete(pendingKey);
+                if (this.agyDbPending.get(pendingKey) === pending) {
+                    this.agyDbPending.delete(pendingKey);
+                }
             });
             this.agyDbPending.set(pendingKey, pending);
         }
         return pending;
     }
 
+    private async readAgyMetadata(metaFile: string): Promise<any> {
+        const info = await stat(metaFile).catch(() => undefined);
+        if (!info) return undefined;
+        const cached = this.agyMetaCache.get(metaFile);
+        if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.meta;
+        const meta = await readJson(metaFile);
+        if (meta !== undefined) lruSet(this.agyMetaCache, metaFile, { mtimeMs: info.mtimeMs, size: info.size, meta }, 8);
+        return meta;
+    }
+
     private async agy(project: Project, home: string): Promise<CliSession[]> {
         const readable = await localReadPath(home, project.distro);
         const [meta, dbRows] = await Promise.all([
-            readJson(win32.join(readable, 'cache', 'conversation_metadata.json')),
+            this.readAgyMetadata(win32.join(readable, 'cache', 'conversation_metadata.json')),
             this.readAgySummariesDb(home, readable, project.distro).catch(() => [] as AgySummaryRow[]),
         ]);
         const file = win32.join(readable, 'history.jsonl');
@@ -664,7 +1096,7 @@ export class CliHistory {
                 }
             }
             historyMap = { mtime: info.mtimeMs, size: info.size, items };
-            this.agyHistoryCache.set(file, historyMap);
+            lruSet(this.agyHistoryCache, file, historyMap, 32);
         }
         for (const [id, item] of historyMap?.items ?? []) {
             const existing = sessions.get(id);
@@ -679,6 +1111,28 @@ export class CliHistory {
             if (!withinProject(item.cwd, project.directory, project.distro) || !item.title) continue;
             sessions.set(id, { id, cwd: item.cwd, title: item.title, executable: 'agy', args: ['--conversation', id], promptFile: file,
                 wireFile: transcriptFor(id), updatedAt: item.updatedAt });
+        }
+        if (dbRows.length) {
+            const parentById = new Map<string, string>();
+            for (const row of dbRows) {
+                if (row.parentId) parentById.set(row.id, row.parentId);
+            }
+            for (const row of dbRows) {
+                if (!row.parentId && (row.nestingDepth ?? 0) <= 0) continue;
+                let rootId = row.parentId;
+                const seen = new Set<string>([row.id]);
+                while (rootId && parentById.has(rootId) && !seen.has(rootId)) {
+                    seen.add(rootId);
+                    rootId = parentById.get(rootId);
+                }
+                if (!rootId) continue;
+                const root = sessions.get(rootId);
+                if (!root) continue;
+                const subFile = transcriptFor(row.id);
+                if (!root.subWireFiles) root.subWireFiles = [];
+                if (!root.subWireFiles.includes(subFile)) root.subWireFiles.push(subFile);
+                if (row.updatedAt > root.updatedAt) root.updatedAt = row.updatedAt;
+            }
         }
         return [...sessions.values()];
     }
@@ -751,7 +1205,7 @@ export class CliHistory {
                     const rows = (await sample(promptFile)).map(json);
                     const cwd = rows.find(row => row?.sessionId === id && typeof row.cwd === 'string' && !row.isSidechain)?.cwd;
                     if (!cwd) {
-                        this.sessionFileCache.set(promptFile, { mtime: info.mtimeMs, session: null });
+                        lruSet(this.sessionFileCache, promptFile, { mtime: info.mtimeMs, session: null }, 512);
                         continue;
                     }
                     const first = rows.find(row => row?.type === 'user' && !row.isMeta && messageText(row.message?.content));
@@ -759,8 +1213,7 @@ export class CliHistory {
                         || clip(messageText(first?.message?.content)) || 'Claude Code 会话';
                     const session: CliSession = { id, cwd, title, updatedAt: info.mtimeMs,
                         executable: 'claude', args: ['--resume', id], promptFile };
-                    if (this.sessionFileCache.size >= 512) this.sessionFileCache.delete(this.sessionFileCache.keys().next().value!);
-                    this.sessionFileCache.set(promptFile, { mtime: info.mtimeMs, session });
+                    lruSet(this.sessionFileCache, promptFile, { mtime: info.mtimeMs, session }, 512);
                     if (withinProject(cwd, project.directory, project.distro)) matches.push(session);
                 } catch { /* A transcript can rotate during the scan. */ }
             }
@@ -769,18 +1222,38 @@ export class CliHistory {
     }
 
     private async openCode(project: Project, limit: number): Promise<CliSession[]> {
-        try {
-            const original = await readCliOutput(project, { executable: 'opencode', args: ['session', 'list', '--format', 'json', '--max-count', String(Math.max(limit, 50))] });
-            const start = original.indexOf('[');
-            const rows: unknown = JSON.parse(start >= 0 ? original.slice(start) : original);
-            return Array.isArray(rows) ? rows.flatMap(row => {
-                const cwd = row?.directory ?? row?.cwd;
-                if (!isId(row?.id) || typeof cwd !== 'string' || !withinProject(cwd, project.directory, project.distro)) return [];
-                return [{ id: row.id, cwd, title: clip(row.title) || 'OpenCode 会话',
-                    updatedAt: when(row.updated ?? row.updatedAt ?? row.time?.updated) ?? 0, executable: 'opencode',
-                    args: ['--session', row.id], distro: project.distro } as CliSession];
-            }) : [];
-        } catch { return []; }
+        const maxCount = Math.max(limit, 50);
+        const cacheKey = `${project.distro ?? 'windows'}|${project.directory}|${maxCount}`;
+        const cached = this.openCodeListCache.get(cacheKey);
+        if (cached && Date.now() - cached.time < 30_000) return cached.rows;
+        let pending = this.openCodeListPending.get(cacheKey);
+        if (!pending) {
+            const gen = this.cacheGen;
+            pending = (async () => {
+                try {
+                    const original = await readCliOutput(project, { executable: 'opencode', args: ['session', 'list', '--format', 'json', '--max-count', String(maxCount)] });
+                    const start = original.indexOf('[');
+                    const rows: unknown = JSON.parse(start >= 0 ? original.slice(start) : original);
+                    const parsed = Array.isArray(rows) ? rows.flatMap(row => {
+                        const cwd = row?.directory ?? row?.cwd;
+                        if (!isId(row?.id) || typeof cwd !== 'string' || !withinProject(cwd, project.directory, project.distro)) return [];
+                        return [{ id: row.id, cwd, title: clip(row.title) || 'OpenCode 会话',
+                            updatedAt: when(row.updated ?? row.updatedAt ?? row.time?.updated) ?? 0, executable: 'opencode',
+                            args: ['--session', row.id], distro: project.distro } as CliSession];
+                    }) : [];
+                    if (this.cacheGen === gen) {
+                        lruSet(this.openCodeListCache, cacheKey, { time: Date.now(), rows: parsed }, 32);
+                    }
+                    return parsed;
+                } catch { return []; }
+            })().finally(() => {
+                if (this.openCodeListPending.get(cacheKey) === pending) {
+                    this.openCodeListPending.delete(cacheKey);
+                }
+            });
+            this.openCodeListPending.set(cacheKey, pending);
+        }
+        return pending;
     }
 
     private async exportOpenCodeSession(project: Project, sessionId: string) {
@@ -847,8 +1320,7 @@ export class CliHistory {
                 detail.context = { tokens: lastTurnTokens, window, percent };
             }
             const result = { mtime: session.updatedAt, size: Date.now(), entries: entries.sort((a, b) => a.date - b.date), detail };
-            if (this.usageCache.size >= 256) this.usageCache.delete(this.usageCache.keys().next().value!);
-            this.usageCache.set(cacheKey, result);
+            lruSet(this.usageCache, cacheKey, result, 64);
             return result;
         } catch {
             return cached;
@@ -976,8 +1448,7 @@ export class CliHistory {
             detail.context = { percent: ctxPct, tokens: ctxTokens, window: ctxWindow };
         }
         const result = { mtime, size, entries: entries.sort((a, b) => a.date - b.date), detail };
-        if (this.usageCache.size >= 256) this.usageCache.delete(this.usageCache.keys().next().value!);
-        this.usageCache.set(cacheKey, result);
+        lruSet(this.usageCache, cacheKey, result, 64);
         return result;
     }
 
@@ -1045,8 +1516,7 @@ export class CliHistory {
                     promptFile: evInfo ? eventsFile : undefined,
                     stateFile: wsInfo ? workspaceFile : undefined,
                 } : null;
-                if (this.sessionFileCache.size >= 512) this.sessionFileCache.delete(this.sessionFileCache.keys().next().value!);
-                this.sessionFileCache.set(cacheKey, { mtime, session });
+                lruSet(this.sessionFileCache, cacheKey, { mtime, session }, 512);
             }
             if (session && withinProject(session.cwd, project.directory, project.distro)) {
                 results.push(session);
@@ -1136,8 +1606,7 @@ export class CliHistory {
             detail.context = { tokens: lastTurnTokens, window, percent };
         }
         const result = { mtime: info.mtimeMs, size: info.size, entries: finalEntries, detail };
-        if (this.usageCache.size >= 256) this.usageCache.delete(this.usageCache.keys().next().value!);
-        this.usageCache.set(file, result);
+        lruSet(this.usageCache, file, result, 64);
         return result;
     }
 }

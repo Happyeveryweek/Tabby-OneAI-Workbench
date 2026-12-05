@@ -75,6 +75,14 @@ interface RemovedProjectGroup {
     selector: 'oneai-overlay',
     styles: [`
         :host { display:contents; }
+        ::-webkit-scrollbar { width:6px; height:6px; }
+        ::-webkit-scrollbar-track,::-webkit-scrollbar-corner { background:transparent; }
+        ::-webkit-scrollbar-button { display:none; width:0; height:0; }
+        ::-webkit-scrollbar-thumb { background-color:transparent; border-radius:999px; border:1.5px solid transparent;
+            background-clip:content-box; min-height:28px; }
+        *:hover::-webkit-scrollbar-thumb { background-color:color-mix(in srgb,var(--palette-fg-subtle,currentColor) 34%,transparent); }
+        ::-webkit-scrollbar-thumb:hover { background-color:color-mix(in srgb,var(--palette-fg-subtle,currentColor) 58%,transparent); }
+        ::-webkit-scrollbar-thumb:active { background-color:color-mix(in srgb,var(--accent) 72%,transparent); }
         dialog { color:var(--palette-fg,var(--theme-fg,#e1e9f3)); background-color:var(--oneai-opaque-base,light-dark(#f4f7fb,#151d28));
             background-image:linear-gradient(var(--palette-surface,var(--theme-bg-more,#18222e)),var(--palette-surface,var(--theme-bg-more,#18222e)));
             border:1px solid var(--line); font:inherit; border-radius:13px; padding:0;
@@ -94,7 +102,15 @@ interface RemovedProjectGroup {
         .header-left { display:flex; align-items:center; gap:10px; min-width:0; }
         .header-icon { width:28px; height:28px; border-radius:8px; display:grid; place-items:center;
             background:color-mix(in srgb,var(--accent) 14%,transparent); color:var(--accent); flex:none; }
-        h2 { margin:0; font-size:calc(var(--oneai-size) * 1.12); font-weight:600; }
+        h2 { margin:0; font-size:calc(var(--oneai-size) * 1.12); font-weight:600; flex:none; }
+        .usage-scope-pill { display:inline-flex; align-items:center; gap:5px; height:24px; padding:0 10px; border-radius:999px; min-width:0; max-width:min(460px,52vw);
+            font-size:var(--oneai-size-caption); line-height:1; border:1px solid color-mix(in srgb,var(--accent) 36%,var(--line));
+            background:color-mix(in srgb,var(--accent) 13%,transparent); color:var(--accent); }
+        .usage-scope-pill.is-session { border-color:color-mix(in srgb,var(--palette-violet,#cba6f7) 40%,var(--line));
+            background:color-mix(in srgb,var(--palette-violet,#cba6f7) 14%,transparent); color:var(--palette-violet,#cba6f7); }
+        .usage-scope-pill .scope-kind { font-weight:600; flex:none; }
+        .usage-scope-pill .scope-sep { opacity:.6; flex:none; }
+        .usage-scope-pill .scope-name { color:var(--palette-fg,inherit); font-weight:500; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
         button,.font-search { font:inherit; color:inherit; border:1px solid var(--line); border-radius:8px;
             background:var(--palette-control,var(--theme-bg,#151c25)); padding:6px 9px; }
         button { cursor:pointer; }
@@ -153,15 +169,23 @@ interface RemovedProjectGroup {
             transform:scale(1.14); box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 24%,transparent); }
 
         /* 统一等高主题色卡网格 */
-        .theme-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(136px,1fr)); gap:8px; }
-        .theme-grid button { display:flex; align-items:center; gap:9px; height:40px; padding:0 10px; border-radius:9px;
-            text-align:start; min-width:0; }
-        .theme-grid [aria-pressed="true"] { background:var(--palette-selected,color-mix(in srgb,var(--accent) 18%,transparent));
-            border-color:var(--accent); font-weight:600; box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 28%,transparent); }
-        .theme-swatch { width:22px; height:16px; border-radius:5px; border:1px solid color-mix(in srgb,currentColor 28%,transparent);
-            display:flex; overflow:hidden; flex:none; }
-        .theme-swatch i { flex:1; display:block; }
+        .theme-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px; }
+        .theme-grid button { display:flex; flex-direction:column; align-items:stretch; gap:8px; height:auto; padding:9px 10px 8px;
+            border-radius:10px; border:1px solid var(--line); background:var(--card-bg,var(--palette-control,transparent));
+            text-align:start; min-width:0; transition:border-color .14s ease,transform .12s ease,box-shadow .14s ease; }
+        .theme-grid button:hover:not(:disabled) { background:var(--card-bg,var(--palette-control-hover,transparent));
+            border-color:var(--palette-line-strong,var(--line)); transform:translateY(-1px); }
+        .theme-grid [aria-pressed="true"] { border-color:var(--accent); font-weight:600;
+            box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 45%,transparent); }
+        .theme-mini { height:36px; border-radius:6px; padding:6px 7px; background:var(--mini-bg,#1a1b26);
+            border:1px solid color-mix(in srgb,var(--mini-fg,#fff) 11%,transparent);
+            display:flex; flex-direction:column; justify-content:space-between; box-sizing:border-box; }
+        .theme-mini-row { display:flex; align-items:center; gap:4px; }
+        .theme-mini-bar { height:3px; border-radius:999px; display:block; }
+        .theme-mini-dot { width:4px; height:4px; border-radius:50%; display:block; flex:none; }
+        .theme-card-foot { display:flex; align-items:center; justify-content:space-between; gap:6px; min-width:0; font-size:var(--oneai-size-caption); }
         .theme-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .theme-check { color:var(--accent); font-size:var(--oneai-size-caption); flex:none; }
 
         /* 圆角自定义下拉与内联字体输入选择器 */
         .cselect-trigger { display:flex; align-items:center; justify-content:space-between; gap:8px;
@@ -211,11 +235,10 @@ interface RemovedProjectGroup {
         .cli-identity strong { display:block; }
         .cli-identity code { display:block; font-family:var(--oneai-mono-font,Consolas,monospace); font-size:var(--oneai-size-caption); opacity:.68; }
 
-        .state-badge { display:inline-flex; align-items:center; gap:5px; height:19px; padding:0 7px; border-radius:999px;
-            font-size:var(--oneai-size-small); font-weight:600; white-space:nowrap;
-            color:var(--state-color); background:color-mix(in srgb,var(--state-color) 13%,transparent);
-            border:1px solid color-mix(in srgb,var(--state-color) 32%,transparent); }
-        .state-badge::before { content:''; width:6px; height:6px; border-radius:50%; background:currentColor; }
+        .state-badge { display:inline-flex; align-items:center; gap:5px; padding:0; border-radius:0;
+            font-size:var(--oneai-size-small); font-weight:600; line-height:1.2; white-space:nowrap;
+            color:var(--state-color); background:transparent; border:0; }
+        .state-badge::before { content:''; width:5px; height:5px; border-radius:50%; background:currentColor; flex:none; }
         .detected { --state-color:var(--palette-success,light-dark(#096b4c,#34d399)); }
         .undetected { --state-color:var(--palette-warning,light-dark(#895c06,#fbbf24)); }
 
@@ -284,14 +307,16 @@ interface RemovedProjectGroup {
         .icon-action { width:30px; height:30px; padding:0; display:grid; place-items:center; border-radius:7px;
             color:var(--palette-fg-subtle,inherit); }
         .icon-action:hover { color:var(--accent); }
-        .search-status-badge { display:inline-flex; align-items:center; gap:4px; height:18px; padding:0 6px; border-radius:999px;
-            font-size:var(--oneai-size-small); font-weight:600;
-            background:color-mix(in srgb,currentColor 13%,transparent); border:1px solid color-mix(in srgb,currentColor 32%,transparent); }
+        .search-status-badge { display:inline-flex; align-items:center; gap:5px; padding:0; border-radius:0;
+            font-size:var(--oneai-size-small); font-weight:600; line-height:1.2; white-space:nowrap;
+            background:transparent; border:0; flex:none; }
+        .search-status-badge::before { content:''; width:5px; height:5px; border-radius:50%; background:currentColor; flex:none; box-sizing:border-box; }
         .search-status-badge.running,.search-status-badge.working { color:var(--palette-success,light-dark(#146c43,#34d399)); }
         .search-status-badge.ready,.search-status-badge.online { color:var(--accent); }
-        .search-status-badge.starting,.search-status-badge.waiting { color:var(--palette-warning,light-dark(#845500,#fbbf24)); }
+        .search-status-badge.starting,.search-status-badge.waiting,.search-status-badge.dormant { color:var(--palette-warning,light-dark(#845500,#fbbf24)); }
         .search-status-badge.failed,.search-status-badge.error { color:var(--palette-danger,light-dark(#a52237,#fb7185)); }
         .search-status-badge.stopped { color:var(--palette-fg-faint,color-mix(in srgb,currentColor 55%,transparent)); }
+        .search-status-badge.stopped::before { background:transparent; border:1.5px solid currentColor; }
         .search-footer { flex:none; padding:9px 18px; border-top:1px solid var(--line); display:flex; align-items:center;
             justify-content:space-between; font-size:var(--oneai-size-caption); opacity:.75;
             background:var(--palette-panel,color-mix(in srgb,currentColor 3%,transparent)); }
@@ -329,11 +354,12 @@ interface RemovedProjectGroup {
         .confirm-item-text { display:grid; gap:2px; min-width:0; }
         .confirm-item-text strong { font-size:var(--oneai-size-body); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
         .confirm-item-text small { font-size:var(--oneai-size-caption); color:var(--palette-fg-subtle,inherit); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-        .confirm-pill { display:inline-flex; align-items:center; gap:5px; height:20px; padding:0 8px; border-radius:999px;
-            font-size:var(--oneai-size-small); font-weight:600; flex:none;
-            background:color-mix(in srgb,currentColor 13%,transparent); border:1px solid color-mix(in srgb,currentColor 32%,transparent); }
-        .confirm-pill.working { color:var(--palette-success,light-dark(#146c43,#34d399)); }
-        .confirm-pill.waiting,.confirm-pill.starting { color:var(--palette-warning,light-dark(#895c06,#fbbf24)); }
+        .confirm-pill { display:inline-flex; align-items:center; gap:5px; padding:0; border-radius:0;
+            font-size:var(--oneai-size-small); font-weight:600; line-height:1.2; white-space:nowrap; flex:none;
+            background:transparent; border:0; }
+        .confirm-pill::before { content:''; width:5px; height:5px; border-radius:50%; background:currentColor; flex:none; }
+        .confirm-pill.working,.confirm-pill.running { color:var(--palette-success,light-dark(#146c43,#34d399)); }
+        .confirm-pill.waiting,.confirm-pill.starting,.confirm-pill.dormant { color:var(--palette-warning,light-dark(#895c06,#fbbf24)); }
         .confirm-actions { display:flex; justify-content:flex-end; gap:8px; padding:12px 18px; border-top:1px solid var(--line);
             background:var(--palette-panel,color-mix(in srgb,currentColor 3%,transparent)); }
         .confirm-keep { background:color-mix(in srgb,var(--accent) 18%,transparent); color:var(--accent);
@@ -356,13 +382,18 @@ interface RemovedProjectGroup {
                 <div class="header-left">
                     <span class="header-icon" aria-hidden="true"><i class="fas" [ngClass]="icons[page]"></i></span>
                     <h2>{{ dialogTitle }}</h2>
+                    <span *ngIf="page === 'usage' && usageScope as scope" class="usage-scope-pill" [class.is-session]="scope.kind === 'session'" [title]="scope.label">
+                        <span class="scope-kind">{{ scope.kind === 'session' ? i18n.text('当前会话', 'Session') : i18n.text('当前项目', 'Project') }}</span>
+                        <span class="scope-sep">·</span>
+                        <span class="scope-name">{{ scope.label }}</span>
+                    </span>
                     <span *ngIf="page === 'search' && searchProject as proj" class="env-tag" [class.win]="!proj.distro">
                         {{ proj.distro ? 'WSL · ' + proj.distro : 'PS7' }}
                     </span>
                 </div>
                 <button type="button" class="close" [attr.aria-label]="i18n.text('关闭', 'Close')" (click)="closeDialog()">×</button>
             </header>
-            <oneai-session-panel *ngIf="visible && (page === 'history' || page === 'usage')" [page]="page === 'usage' ? 'usage' : 'history'" [session]="session"></oneai-session-panel>
+            <oneai-session-panel *ngIf="visible && (page === 'history' || page === 'usage')" [page]="page === 'usage' ? 'usage' : 'history'" [session]="session" [project]="usageProject" (scopeChanged)="onUsageScopeChanged($event)" (filled)="closeDialog()"></oneai-session-panel>
 
             <!-- 查找历史会话视图 -->
             <div *ngIf="visible && page === 'search'" class="search-page">
@@ -564,19 +595,46 @@ interface RemovedProjectGroup {
                                 <small>{{ i18n.text('点击色卡即时应用', 'Click swatch to apply immediately') }}</small>
                             </div>
                             <div class="theme-grid" role="group" [attr.aria-label]="group.label">
-                                <button *ngIf="group.key === 'basic'" type="button" data-theme="tabby"
-                                    [attr.aria-pressed]="appearance.theme === 'tabby'" (click)="setAppearance('tabby')">
-                                    <span class="theme-swatch" aria-hidden="true"><i style="background:#141d27"></i><i style="background:#38bdf8"></i></span>
-                                    <span class="theme-name">{{ i18n.text('跟随 Tabby', 'Follow Tabby') }}</span>
+                                <button *ngIf="group.key === 'dark'" type="button" data-theme="tabby"
+                                    [attr.aria-pressed]="appearance.theme === 'tabby'" style="--card-bg:#141d27" (click)="setAppearance('tabby')">
+                                    <span class="theme-mini" style="--mini-bg:#141d27;--mini-fg:#e2e8f0" aria-hidden="true">
+                                        <span class="theme-mini-row">
+                                            <i class="theme-mini-bar" style="width:12px;background:#e2e8f0;opacity:.45"></i>
+                                            <i class="theme-mini-bar" style="width:18px;background:#38bdf8"></i>
+                                            <i class="theme-mini-bar" style="width:16px;background:#34d399"></i>
+                                        </span>
+                                        <span class="theme-mini-row">
+                                            <i class="theme-mini-dot" style="background:#fb7185"></i>
+                                            <i class="theme-mini-dot" style="background:#fbbf24"></i>
+                                            <i class="theme-mini-dot" style="background:#38bdf8"></i>
+                                            <i class="theme-mini-bar" style="width:24px;background:#e2e8f0;opacity:.26;margin-inline-start:2px"></i>
+                                        </span>
+                                    </span>
+                                    <span class="theme-card-foot">
+                                        <span class="theme-name">{{ i18n.text('跟随 Tabby', 'Follow Tabby') }}</span>
+                                        <span *ngIf="appearance.theme === 'tabby'" class="theme-check" aria-hidden="true">✓</span>
+                                    </span>
                                 </button>
                                 <button *ngFor="let palette of group.options; trackBy: trackById" type="button" [attr.data-theme]="palette.id"
-                                    [attr.aria-pressed]="appearance.theme === palette.id" [title]="palette.label" (click)="setAppearance(palette.id)">
-                                    <span class="theme-swatch" aria-hidden="true">
-                                        <i [style.background]="palette.c0"></i>
-                                        <i [style.background]="palette.c1"></i>
-                                        <i [style.background]="palette.c2"></i>
+                                    [attr.aria-pressed]="appearance.theme === palette.id" [title]="palette.label"
+                                    [style.--card-bg]="palette.bg" (click)="setAppearance(palette.id)">
+                                    <span class="theme-mini" [style.--mini-bg]="palette.bg" [style.--mini-fg]="palette.fg" aria-hidden="true">
+                                        <span class="theme-mini-row">
+                                            <i class="theme-mini-bar" style="width:12px;opacity:.45" [style.background]="palette.fg"></i>
+                                            <i class="theme-mini-bar" style="width:18px" [style.background]="palette.accent"></i>
+                                            <i class="theme-mini-bar" style="width:16px" [style.background]="palette.success"></i>
+                                        </span>
+                                        <span class="theme-mini-row">
+                                            <i class="theme-mini-dot" [style.background]="palette.danger"></i>
+                                            <i class="theme-mini-dot" [style.background]="palette.warning"></i>
+                                            <i class="theme-mini-dot" [style.background]="palette.accent"></i>
+                                            <i class="theme-mini-bar" style="width:24px;opacity:.26;margin-inline-start:2px" [style.background]="palette.fg"></i>
+                                        </span>
                                     </span>
-                                    <span class="theme-name">{{ palette.label }}</span>
+                                    <span class="theme-card-foot">
+                                        <span class="theme-name">{{ palette.label }}</span>
+                                        <span *ngIf="appearance.theme === palette.id" class="theme-check" aria-hidden="true">✓</span>
+                                    </span>
                                 </button>
                             </div>
                         </section>
@@ -859,6 +917,8 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
 
     // 项目历史会话查找状态
     searchProject?: Project;
+    usageProject?: Project;
+    usageScope?: { kind: 'project' | 'session'; label: string; cli?: string };
     searchCliFilter = '';
     searchQuery = '';
     searchLoading = false;
@@ -875,7 +935,7 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
     readonly shortcuts = workbenchHotkeys;
     readonly cliList = supportedCli;
     readonly icons = { history: 'fa-history', usage: 'fa-chart-bar', settings: 'fa-cog', search: 'fa-search' };
-    themeGroups: { key: string; label: string; options: { id: AppearanceTheme; label: string; c0: string; c1: string; c2: string }[] }[] = [];
+    themeGroups: { key: string; label: string; options: { id: AppearanceTheme; label: string; bg: string; fg: string; accent: string; success: string; warning: string; danger: string }[] }[] = [];
     sections: { key: 'appearance' | 'directories' | 'cli' | 'sessions' | 'shortcuts'; label: string; icon: string }[] = [];
 
     readonly trackByKey = (_: number, item: { key: string }) => item.key;
@@ -911,6 +971,11 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
         this.rebuildStaticLabels();
     }
 
+    onUsageScopeChanged(scope: { kind: 'project' | 'session'; label: string; cli?: string }): void {
+        this.usageScope = scope;
+        this.cdr.markForCheck();
+    }
+
     get dialogTitle(): string {
         if (this.page === 'search') {
             const base = this.i18n.text('查找历史会话', 'Find Session History');
@@ -926,13 +991,18 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
 
     private rebuildStaticLabels(): void {
         this.themeGroups = [
-            { key: 'basic', label: this.i18n.text('基础主题', 'Base Themes') },
-            { key: 'eyecare', label: this.i18n.text('护眼配色', 'Eye-Care Themes') },
-            { key: 'editor', label: this.i18n.text('编辑器配色', 'Editor Themes') },
+            { key: 'dark', label: this.i18n.text('深色主题', 'Dark Themes') },
         ].map(group => ({
             ...group,
             options: palettes.filter(palette => palette.group === group.key).map(({ id, label, colors }) => ({
-                id, label: this.i18n.themeLabel(id, label), c0: colors[0], c1: colors[15], c2: colors[18],
+                id,
+                label: this.i18n.themeLabel(id, label),
+                bg: colors[0],
+                fg: colors[11],
+                accent: colors[15],
+                success: colors[18],
+                warning: colors[19],
+                danger: colors[20],
             })),
         }));
         this.sections = [
@@ -1008,6 +1078,15 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
             this.fontEditing = false;
             if (page === 'settings') {
                 this.selectSection(this.section);
+            } else if (page === 'usage') {
+                this.usageProject = project;
+                const initialProject = project
+                    ?? (session ? ('scope' in session ? this.workspace.historyProject(session) : this.workspace.projectFor(session)) : undefined)
+                    ?? (this.workspace.selected ? this.workspace.projectFor(this.workspace.selected) : undefined)
+                    ?? this.workspace.projects[0];
+                this.usageScope = session
+                    ? { kind: 'session', label: 'scope' in session ? session.title : session.name }
+                    : (initialProject ? { kind: 'project', label: initialProject.name } : undefined);
             } else if (page === 'search') {
                 this.searchProject = project ?? this.workspace.projects[0];
                 this.searchCliFilter = cli ?? '';

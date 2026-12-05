@@ -24,11 +24,33 @@ export interface QuotaWindow {
     resetsAt?: number;
 }
 
+export interface QuotaPool {
+    id: string;
+    label: string;
+    active?: boolean;
+    updatedAt?: number;
+    fiveHour?: QuotaWindow;
+    weekly?: QuotaWindow;
+}
+
 export interface Quota {
     fiveHour?: QuotaWindow;
     weekly?: QuotaWindow;
+    activePool?: string;
+    pools?: QuotaPool[];
+    authoritativePools?: boolean;
     updatedAt: number;
     source: 'local' | 'codex' | 'agy' | 'claude';
+}
+
+export interface LiveUsageBreakdown {
+    inputTokens?: number;
+    cachedInputTokens?: number;
+    outputTokens?: number;
+    reasoningOutputTokens?: number;
+    cacheCreationTokens?: number;
+    totalTokens?: number;
+    costUsd?: number;
 }
 
 export interface SessionDetails {
@@ -39,6 +61,7 @@ export interface SessionDetails {
     effort?: string;
     tokens?: number;
     quota?: Quota;
+    liveUsage?: LiveUsageBreakdown;
     localUsage?: boolean;
     hasError?: boolean;
     context?: { tokens?: number; window?: number; percent?: number };
@@ -177,6 +200,12 @@ export async function findRollout(home: string, id: string): Promise<string | un
     }
 }
 
+function lruSet<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
+    if (map.has(key)) map.delete(key);
+    else if (map.size >= max) map.delete(map.keys().next().value!);
+    map.set(key, value);
+}
+
 const titleIndexCache = new Map<string, { mtimeMs: number; size: number; titles: Map<string, string> }>();
 
 export async function titlesAt(home: string): Promise<Map<string, string>> {
@@ -191,8 +220,7 @@ export async function titlesAt(home: string): Promise<Map<string, string>> {
             const title = entry ? clip(entry.thread_name) : '';
             if (entry && sessionIdPattern.test(string(entry.id)) && title) result.set(entry.id.toLowerCase(), title);
         }
-        if (titleIndexCache.size >= 32) titleIndexCache.delete(titleIndexCache.keys().next().value!);
-        titleIndexCache.set(file, { mtimeMs: info.mtimeMs, size: info.size, titles: result });
+        lruSet(titleIndexCache, file, { mtimeMs: info.mtimeMs, size: info.size, titles: result }, 32);
         return result;
     } catch { /* Older Codex has no title index. */ }
     return new Map<string, string>();
@@ -209,10 +237,12 @@ interface RolloutMetaCacheEntry {
 }
 
 const rolloutMetaCache = new Map<string, RolloutMetaCacheEntry>();
+const localDetailCache = new Map<string, { mtimeMs: number; size: number; ino: number; detail: SessionDetails }>();
 
 export function clearLocalHistoryCache(): void {
     rolloutMetaCache.clear();
     titleIndexCache.clear();
+    localDetailCache.clear();
 }
 
 export async function localHistory(home: string, limit = 200, acceptsDirectory?: (cwd: string) => boolean): Promise<CodexSession[]> {
@@ -243,8 +273,7 @@ export async function localHistory(home: string, limit = 200, acceptsDirectory?:
                 const id = string(meta?.id);
                 const cwd = string(meta?.cwd);
                 if (!sessionIdPattern.test(id) || !cwd || (meta.source && typeof meta.source !== 'string')) {
-                    if (rolloutMetaCache.size >= 1024) rolloutMetaCache.delete(rolloutMetaCache.keys().next().value!);
-                    rolloutMetaCache.set(file, { mtimeMs: info.mtimeMs, meta: null });
+                    lruSet(rolloutMetaCache, file, { mtimeMs: info.mtimeMs, meta: null }, 512);
                     continue;
                 }
                 let firstPrompt: string | undefined;
@@ -254,8 +283,7 @@ export async function localHistory(home: string, limit = 200, acceptsDirectory?:
                     if (text) { firstPrompt = clip(text); break; }
                 }
                 const stored = { id, cwd, firstPrompt };
-                if (rolloutMetaCache.size >= 1024) rolloutMetaCache.delete(rolloutMetaCache.keys().next().value!);
-                rolloutMetaCache.set(file, { mtimeMs: info.mtimeMs, meta: stored });
+                lruSet(rolloutMetaCache, file, { mtimeMs: info.mtimeMs, meta: stored }, 512);
                 metaEntry = { ...stored, mtimeMs: info.mtimeMs };
             }
             if (acceptsDirectory && !acceptsDirectory(metaEntry.cwd)) continue;
@@ -271,26 +299,120 @@ export async function localHistory(home: string, limit = 200, acceptsDirectory?:
     return [...sessions.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);
 }
 
-export function quotaFrom(snapshot: Json | undefined, updatedAt: number, source: Quota['source']): Quota | undefined {
-    if (!snapshot || !updatedAt || !Number.isFinite(updatedAt)) return;
-    const bucket = snapshot.limitId ?? snapshot.limit_id;
-    if (bucket && bucket !== 'codex') return;
-    const quota: Quota = { updatedAt, source };
+function parseCodexPool(snapshot: Json | undefined, fallbackId = 'codex', updatedAt?: number): QuotaPool | undefined {
+    if (!snapshot) return;
+    const rawId = string(snapshot.limitId ?? snapshot.limit_id) || fallbackId;
+    const pool: QuotaPool = {
+        id: rawId,
+        label: rawId === 'codex' ? 'Codex' : rawId,
+        ...(updatedAt && Number.isFinite(updatedAt) ? { updatedAt } : {}),
+    };
     for (const window of [snapshot.primary, snapshot.secondary]) {
         const used = window?.usedPercent ?? window?.used_percent;
         if (typeof used !== 'number' || !Number.isFinite(used)) continue;
         const duration = window.windowDurationMins ?? window.windowMinutes ?? window.window_minutes;
         const reset = window.resetsAt ?? window.resets_at;
-        const value = { remaining: Math.round(Math.min(100, Math.max(0, 100 - used))), resetsAt: typeof reset === 'number' && reset > 0 ? reset * 1000 : undefined };
-        if (duration === 300) quota.fiveHour = value;
-        if (duration === 10080) quota.weekly = value;
+        const remaining = Math.round(Math.min(100, Math.max(0, 100 - used)) * 10) / 10;
+        const value: QuotaWindow = { remaining, resetsAt: typeof reset === 'number' && reset > 0 ? reset * 1000 : undefined };
+        if (duration === 300) pool.fiveHour = value;
+        else if (duration === 10080) pool.weekly = value;
     }
-    return quota.fiveHour || quota.weekly ? quota : undefined;
+    return pool.fiveHour || pool.weekly ? pool : undefined;
+}
+
+function buildCodexQuota(pools: QuotaPool[], fallbackUpdatedAt: number, source: Quota['source'], authoritativePools = false): Quota | undefined {
+    if (!pools.length) return;
+    const cloned = pools.map(item => ({ ...item, active: false }));
+    cloned.sort((a, b) => (a.id === 'codex' ? -1 : b.id === 'codex' ? 1 : a.id.localeCompare(b.id)));
+    const primary = cloned.find(item => item.id === 'codex') ?? cloned[0];
+    primary.active = true;
+    const updatedAt = cloned.reduce((max, item) => Math.max(max, item.updatedAt ?? 0), fallbackUpdatedAt);
+    return {
+        fiveHour: primary.fiveHour,
+        weekly: primary.weekly,
+        activePool: primary.id,
+        pools: cloned,
+        ...(authoritativePools ? { authoritativePools: true } : {}),
+        updatedAt,
+        source,
+    };
+}
+
+export function mergeCodexQuotas(...candidates: (Quota | undefined)[]): Quota | undefined {
+    const valid = candidates.filter((item): item is Quota => Boolean(item && Number.isFinite(item.updatedAt)));
+    if (!valid.length) return undefined;
+    const sorted = [...valid].sort((a, b) => a.updatedAt - b.updatedAt);
+    const newest = sorted[sorted.length - 1];
+    // Only replace the full pool list when a live Codex RPC snapshot explicitly carries a complete multi-pool map.
+    if (newest.source === 'codex' && newest.authoritativePools && (newest.pools?.length ?? 0) > 1) {
+        return newest;
+    }
+    const poolsById = new Map<string, { pool: QuotaPool; updatedAt: number; source: Quota['source'] }>();
+    for (const candidate of sorted) {
+        const list: QuotaPool[] = candidate.pools?.length
+            ? candidate.pools
+            : (candidate.fiveHour || candidate.weekly
+                ? [{ id: candidate.activePool ?? 'codex', label: (candidate.activePool ?? 'codex') === 'codex' ? 'Codex' : candidate.activePool!, fiveHour: candidate.fiveHour, weekly: candidate.weekly, updatedAt: candidate.updatedAt }]
+                : []);
+        for (const pool of list) {
+            const poolAt = pool.updatedAt ?? candidate.updatedAt;
+            const prev = poolsById.get(pool.id);
+            if (!prev || poolAt > prev.updatedAt || (poolAt === prev.updatedAt && candidate.source === 'codex')) {
+                poolsById.set(pool.id, { pool: { ...pool, updatedAt: poolAt }, updatedAt: poolAt, source: candidate.source });
+            }
+        }
+    }
+    if (!poolsById.size) return newest;
+    const entries = [...poolsById.values()];
+    const primaryEntry = entries.find(item => item.pool.id === 'codex')
+        ?? entries.sort((a, b) => a.pool.id.localeCompare(b.pool.id))[0];
+    return buildCodexQuota(
+        entries.map(item => item.pool),
+        newest.updatedAt,
+        primaryEntry.source,
+    );
+}
+
+export function quotaFrom(snapshot: Json | undefined, updatedAt: number, source: Quota['source']): Quota | undefined {
+    if (!snapshot || !updatedAt || !Number.isFinite(updatedAt)) return;
+    const pool = parseCodexPool(snapshot, 'codex', updatedAt);
+    if (!pool) return;
+    return buildCodexQuota([pool], updatedAt, source, false);
+}
+
+export function quotasFromLimits(limits: Json | undefined, updatedAt: number, source: Quota['source']): Quota | undefined {
+    if (!limits || !updatedAt || !Number.isFinite(updatedAt)) return;
+    const map = limits.rateLimitsByLimitId && typeof limits.rateLimitsByLimitId === 'object'
+        ? limits.rateLimitsByLimitId as Record<string, Json>
+        : undefined;
+    const pools: QuotaPool[] = [];
+    let authoritative = false;
+    if (map) {
+        const entries = Object.entries(map);
+        if (entries.length) authoritative = true;
+        for (const [key, item] of entries) {
+            const parsed = parseCodexPool(item, key, updatedAt);
+            if (parsed) pools.push(parsed);
+        }
+    }
+    if (!pools.length && limits.rateLimits) {
+        authoritative = false;
+        const parsed = parseCodexPool(limits.rateLimits, 'codex', updatedAt);
+        if (parsed) pools.push(parsed);
+    }
+    return buildCodexQuota(pools, updatedAt, source, authoritative);
 }
 
 export async function localDetails(file: string): Promise<SessionDetails> {
     const result: SessionDetails = {};
+    const poolsById = new Map<string, { pool: QuotaPool; updatedAt: number }>();
     try {
+        const info = await stat(file);
+        const ino = Number(info.ino ?? 0);
+        const cached = localDetailCache.get(file);
+        if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size && cached.ino === ino) {
+            return { ...cached.detail };
+        }
         for (const text of await readSlice(file, 512 * 1024, true)) {
             const line = json(text);
             if (!line) continue;
@@ -317,22 +439,48 @@ export async function localDetails(file: string): Promise<SessionDetails> {
                     const percent = window && (window <= baseline ? 100 : Math.round(Math.min(1, Math.max(0, (active - baseline) / (window - baseline))) * 100));
                     result.context = { tokens: active, window, percent };
                 }
-                const tokens = data.info?.total_token_usage?.total_tokens;
+                const totalUsage = data.info?.total_token_usage;
+                const tokens = totalUsage?.total_tokens;
                 if (typeof tokens === 'number' && Number.isFinite(tokens)) {
                     result.tokens = tokens;
                     result.localUsage = true;
+                    result.liveUsage = {
+                        inputTokens: typeof totalUsage.input_tokens === 'number' ? totalUsage.input_tokens : undefined,
+                        cachedInputTokens: typeof totalUsage.cached_input_tokens === 'number' ? totalUsage.cached_input_tokens : undefined,
+                        outputTokens: typeof totalUsage.output_tokens === 'number' ? totalUsage.output_tokens : undefined,
+                        reasoningOutputTokens: typeof totalUsage.reasoning_output_tokens === 'number' ? totalUsage.reasoning_output_tokens : undefined,
+                        totalTokens: tokens,
+                    };
                 }
-                result.quota = quotaFrom(data.rate_limits, Date.parse(line.timestamp), 'local') ?? result.quota;
+                const rateLimits = data.rate_limits;
+                const parsedQuota = rateLimits ? quotaFrom(rateLimits, Date.parse(line.timestamp), 'local') : undefined;
+                if (parsedQuota?.pools?.length) {
+                    for (const pool of parsedQuota.pools) {
+                        const poolAt = pool.updatedAt ?? parsedQuota.updatedAt;
+                        const prev = poolsById.get(pool.id);
+                        if (!prev || poolAt >= prev.updatedAt) {
+                            poolsById.set(pool.id, { pool: { ...pool, updatedAt: poolAt }, updatedAt: poolAt });
+                        }
+                    }
+                }
             }
         }
+        if (poolsById.size) {
+            result.quota = buildCodexQuota(
+                [...poolsById.values()].map(item => item.pool),
+                0,
+                'local',
+            );
+        }
+        lruSet(localDetailCache, file, { mtimeMs: info.mtimeMs, size: info.size, ino, detail: result }, 128);
     } catch { /* Missing or temporarily unreadable rollout. */ }
-    return result;
+    return { ...result };
 }
 
 export async function localQuota(home: string): Promise<Quota | undefined> {
     const files = (await filesIn(join(home, 'sessions'), 4, 12)).filter(file => !file.endsWith('.zst'));
     const snapshots = await Promise.all(files.map(localDetails));
-    return snapshots.map(item => item.quota).filter((item): item is Quota => Boolean(item)).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    return mergeCodexQuotas(...snapshots.map(item => item.quota));
 }
 
 export class LocalUsage {
@@ -415,8 +563,7 @@ export class LocalUsage {
                 }
             } finally { reader.destroy(); }
             const result = { mtime: mtimeMs, size, session, entries };
-            this.cache.set(file, result);
-            if (this.cache.size > 512) this.cache.delete(this.cache.keys().next().value!);
+            lruSet(this.cache, file, result, 128);
             return result;
         } catch { return undefined; }
     }

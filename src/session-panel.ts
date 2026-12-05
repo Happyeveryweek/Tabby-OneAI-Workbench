@@ -1,6 +1,7 @@
-import { ChangeDetectorRef, Component, ElementRef, HostListener, Inject, Input, OnChanges, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { ChangeDetectorRef, Component, ElementRef, EventEmitter, HostListener, Inject, Input, OnChanges, OnDestroy, OnInit, Output, ViewChild } from '@angular/core';
 import type { Subscription } from 'rxjs';
 import { cliBrand } from './cli-icons';
+import type { Project } from './commands';
 import type { HistoryEntry } from './codex';
 import type { SessionPrompt } from './codex-data';
 import { WorkbenchI18n } from './i18n';
@@ -9,7 +10,7 @@ import type { DailySeriesBar, DailyUsageCell, ModelUsageRow, SessionUsageRows, U
 import { WorkspaceService } from './workspace';
 import type { Task } from './workspace';
 
-const projectLimit = 32;
+const usageSessionLimit = 500;
 
 interface SessionOption {
     key: string;
@@ -35,6 +36,14 @@ interface FloatingTooltip {
     selector: 'oneai-session-panel',
     styles: [`
         :host { display:flex; flex-direction:column; flex:1; min-height:0; overflow:hidden; color:inherit; container-type:inline-size; }
+        ::-webkit-scrollbar { width:6px; height:6px; }
+        ::-webkit-scrollbar-track,::-webkit-scrollbar-corner { background:transparent; }
+        ::-webkit-scrollbar-button { display:none; width:0; height:0; }
+        ::-webkit-scrollbar-thumb { background-color:transparent; border-radius:999px; border:1.5px solid transparent;
+            background-clip:content-box; min-height:28px; }
+        *:hover::-webkit-scrollbar-thumb { background-color:color-mix(in srgb,var(--palette-fg-subtle,currentColor) 34%,transparent); }
+        ::-webkit-scrollbar-thumb:hover { background-color:color-mix(in srgb,var(--palette-fg-subtle,currentColor) 58%,transparent); }
+        ::-webkit-scrollbar-thumb:active { background-color:color-mix(in srgb,var(--accent) 72%,transparent); }
         button,input { font:inherit; color:inherit; }
         button { cursor:pointer; }
         button:disabled { opacity:.55; cursor:not-allowed; }
@@ -219,7 +228,12 @@ interface FloatingTooltip {
             background:color-mix(in srgb,var(--accent) 13%,transparent); padding:1px 6px; border-radius:5px; }
         pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; color:inherit; font:inherit; line-height:1.55; user-select:text; }
         .prompt-preview { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
-        .prompt-foot { display:flex; align-items:center; justify-content:space-between; }
+        .prompt-foot { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+        .prompt-actions { display:inline-flex; align-items:center; gap:6px; flex:none; }
+        .ui-btn.fill-btn { color:var(--accent); border-color:color-mix(in srgb,var(--accent) 42%,var(--line));
+            background:color-mix(in srgb,var(--accent) 10%,transparent); }
+        .ui-btn.fill-btn:hover:not(:disabled) { background:color-mix(in srgb,var(--accent) 20%,transparent); }
+        .ui-btn.fill-btn:disabled { opacity:.42; cursor:not-allowed; }
         .prompt-toggle { border:0; background:transparent; color:var(--accent); padding:2px 5px; border-radius:5px;
             font-size:var(--oneai-size-caption); }
         .prompt-toggle:hover { background:color-mix(in srgb,var(--accent) 12%,transparent); }
@@ -227,7 +241,9 @@ interface FloatingTooltip {
             color:inherit; background-color:var(--oneai-opaque-base,light-dark(#f4f7fb,#151d28));
             background-image:linear-gradient(var(--palette-elevated,var(--theme-bg-more,#18212b)),var(--palette-elevated,var(--theme-bg-more,#18212b)));
             box-shadow:0 10px 28px #0007; }
-        .copy-menu button { border:0; background:transparent; padding:5px 8px; border-radius:6px; }
+        .copy-menu:popover-open { display:flex; flex-direction:column; gap:2px; }
+        .copy-menu button { border:0; background:transparent; padding:5px 8px; border-radius:6px; display:flex; align-items:center; gap:7px; text-align:start; }
+        .copy-menu button:hover { background:var(--palette-hover,color-mix(in srgb,currentColor 8%,transparent)); }
         .status-msg { padding:16px 18px; margin:0; }
         .error { color:var(--palette-danger,light-dark(#9b3448,#ffa7b3)); }
 
@@ -254,6 +270,7 @@ interface FloatingTooltip {
     `],
     template: `
         <div #copyMenu popover="auto" class="copy-menu" role="group" [attr.aria-label]="i18n.text('提示词操作', 'Prompt actions')">
+            <button *ngIf="canBackfill" type="button" (click)="backfillPrompt()"><i class="fas fa-reply" aria-hidden="true"></i> {{ i18n.text('回填到当前会话', 'Fill into active session') }}</button>
             <button type="button" autofocus (click)="copyPrompt()"><i class="far fa-copy" aria-hidden="true"></i> {{ i18n.text('复制提示词', 'Copy prompt') }}</button>
         </div>
 
@@ -267,7 +284,7 @@ interface FloatingTooltip {
                     [value]="historyQuery" (input)="setHistoryQuery($any($event.target).value)">
                 <button type="button" class="ui-btn small" (click)="load()" [disabled]="loading">{{ i18n.text('刷新', 'Refresh') }}</button>
             </div>
-            <p *ngIf="loading" class="status-msg quiet" role="status">{{ i18n.text('正在读取…', 'Loading…') }}</p>
+            <p *ngIf="loading" class="status-msg quiet" role="status">{{ loadingMessage }}</p>
             <p *ngIf="error" class="status-msg error" role="alert">{{ error }}</p>
             <div *ngIf="!loading && !error" class="history-body">
                 <ol *ngIf="filteredPrompts.length" class="prompts">
@@ -283,7 +300,10 @@ interface FloatingTooltip {
                             <button *ngIf="prompt.expandable" type="button" class="prompt-toggle" [attr.aria-expanded]="prompt.open"
                                 (click)="prompt.open = !prompt.open">{{ prompt.open ? i18n.text('收起全文', 'Show less') : i18n.text('展开全文', 'Show more') }}</button>
                             <span *ngIf="!prompt.expandable"></span>
-                            <button type="button" class="ui-btn small" (click)="copyDirect(prompt.text)">{{ i18n.text('复制', 'Copy') }}</button>
+                            <div class="prompt-actions">
+                                <button type="button" class="ui-btn small fill-btn" [disabled]="!canBackfill" [title]="backfillTitle" (click)="backfillDirect(prompt.text)">{{ i18n.text('回填', 'Fill') }}</button>
+                                <button type="button" class="ui-btn small" (click)="copyDirect(prompt.text)">{{ i18n.text('复制', 'Copy') }}</button>
+                            </div>
                         </div>
                     </li>
                 </ol>
@@ -292,8 +312,8 @@ interface FloatingTooltip {
                 </p>
             </div>
             <footer class="panel-footer">
-                <span>{{ i18n.text('只读查看历史提示词，支持单条复制或右键菜单。', 'Read-only prompt history. Click Copy or right-click to copy.') }}</span>
-                <span *ngIf="copyStatus" role="status" style="color:var(--palette-success,#34d399)">{{ copyStatus }}</span>
+                <span>{{ i18n.text('支持回填到当前会话输入框（不自动发送）或复制。', 'Fill into active session input (without sending) or copy.') }}</span>
+                <span *ngIf="copyStatus" role="status" [style.color]="copyStatusError ? 'var(--palette-danger,#fb7185)' : 'var(--palette-success,#34d399)'">{{ copyStatus }}</span>
             </footer>
         </ng-container>
 
@@ -388,7 +408,7 @@ interface FloatingTooltip {
                 </ng-container>
             </div>
 
-            <p *ngIf="loading" class="status-msg quiet" role="status">{{ i18n.text('正在读取…', 'Loading…') }}</p>
+            <p *ngIf="loading" class="status-msg quiet" role="status">{{ loadingMessage }}</p>
             <p *ngIf="error" class="status-msg error" role="alert">{{ error }}</p>
 
             <div *ngIf="!loading && !error && report as data" class="usage-body">
@@ -590,6 +610,9 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
     @ViewChild('copyMenu', { static: true }) private copyMenu!: ElementRef<HTMLElement>;
     @Input() page: 'history' | 'usage' = 'history';
     @Input() session?: Task | HistoryEntry;
+    @Input() project?: Project;
+    @Output() readonly filled = new EventEmitter<void>();
+    @Output() readonly scopeChanged = new EventEmitter<{ kind: 'project' | 'session'; label: string; cli?: string }>();
     prompts: (SessionPrompt & { order: number; preview: string; open: boolean; expandable: boolean })[] = [];
     filteredPrompts: (SessionPrompt & { order: number; preview: string; open: boolean; expandable: boolean })[] = [];
     historyQuery = '';
@@ -605,8 +628,11 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
     sessionKey = '';
     entry?: HistoryEntry;
     loading = false;
+    loadedCount = 0;
+    totalTargetCount = 0;
     error = '';
     copyStatus = '';
+    copyStatusError = false;
     openMenu: 'project' | 'session' | 'model' | '' = '';
     menuLeft = 0;
     menuTop = 0;
@@ -732,11 +758,41 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
         return this.rows.some(item => !item.entries.length);
     }
 
+    get loadingMessage(): string {
+        if (this.page === 'usage' && this.totalTargetCount > 1) {
+            return this.i18n.text(
+                `正在汇总会话用量（${this.loadedCount} / ${this.totalTargetCount}）…`,
+                `Loading session usage (${this.loadedCount} / ${this.totalTargetCount})…`,
+            );
+        }
+        return this.i18n.text('正在读取…', 'Loading…');
+    }
+
     get footerCoverageText(): string {
         if (this.currentSessionOption) return this.i18n.text(`单会话视图 · ${this.currentSessionOption.cliName}`, `Single session · ${this.currentSessionOption.cliName}`);
         const missing = this.rows.filter(item => !item.entries.length).length;
-        if (this.i18n.isEn) return `Summarized ${this.rows.length} recent sessions${missing ? ` · ${missing} without usage data` : ''}`;
-        return `已汇总最近 ${this.rows.length} 条会话${missing ? ` · ${missing} 条缺少明细` : ''}`;
+        if (this.i18n.isEn) {
+            const prefix = this.limited ? `Summarized ${this.rows.length} recent sessions` : `All ${this.rows.length} sessions`;
+            return `${prefix}${missing ? ` · ${missing} without usage data` : ''}`;
+        }
+        const prefix = this.limited ? `已汇总最近 ${this.rows.length} 条会话` : `已汇总全部 ${this.rows.length} 条会话`;
+        return `${prefix}${missing ? ` · ${missing} 条缺少明细` : ''}`;
+    }
+
+    private emitScope(): void {
+        if (this.page !== 'usage') return;
+        if (this.sessionKey && this.currentSessionOption) {
+            this.scopeChanged.emit({
+                kind: 'session',
+                label: this.currentSessionOption.title,
+                cli: this.currentSessionOption.cliName,
+            });
+            return;
+        }
+        this.scopeChanged.emit({
+            kind: 'project',
+            label: this.currentProjectName,
+        });
     }
 
     ngOnChanges(): void {
@@ -754,6 +810,8 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
 
     ngOnDestroy(): void {
         this.loadId++;
+        this.usageCache.clear();
+        this.rows = [];
         this.langSubscription?.unsubscribe();
     }
 
@@ -783,6 +841,24 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
         menu.style.top = `${Math.max(8, Math.min(pointer?.clientY ?? anchor.bottom, window.innerHeight - menu.offsetHeight - 8))}px`;
     }
 
+    get canBackfill(): boolean {
+        return this.workspace.canBackfillPrompt();
+    }
+
+    get backfillTitle(): string {
+        const status = this.workspace.backfillStatus();
+        if (status.ok) {
+            return this.i18n.text('回填到当前聚焦的 AI 会话输入框（不自动提交）', 'Fill into currently focused AI session input without sending');
+        }
+        if (status.reason === 'not-ready') {
+            return this.i18n.text('当前会话正在执行或等待确认，暂不可回填，请改用复制', 'Active session is running or awaiting confirmation; use Copy instead');
+        }
+        if (status.reason === 'bracketed-unsupported') {
+            return this.i18n.text('当前终端未启用括号粘贴，无法安全回填，请改用复制', 'Active terminal does not support bracketed paste; use Copy instead');
+        }
+        return this.i18n.text('当前聚焦的窗口不是运行中的 AI 会话终端', 'Currently focused pane is not a running AI session terminal');
+    }
+
     copyPrompt(): void {
         if (!this.promptToCopy) return;
         this.copyDirect(this.promptToCopy);
@@ -790,11 +866,41 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
         this.promptToCopy = undefined;
     }
 
+    backfillPrompt(): void {
+        if (!this.promptToCopy) return;
+        const text = this.promptToCopy;
+        this.copyMenu.nativeElement.hidePopover();
+        this.promptToCopy = undefined;
+        this.backfillDirect(text);
+    }
+
+    backfillDirect(text: string): void {
+        const result = this.workspace.backfillPrompt(text);
+        if (result.ok) {
+            this.copyStatusError = false;
+            this.copyStatus = this.i18n.text('已回填到当前聚焦会话', 'Filled into focused session');
+            this.filled.emit();
+            return;
+        }
+        this.copyStatusError = true;
+        if (result.reason === 'control-chars') {
+            this.copyStatus = this.i18n.text('该提示词包含控制字符，已拒绝回填，请改用复制', 'Prompt contains control characters; blocked for safety, use Copy instead');
+        } else if (result.reason === 'not-ready') {
+            this.copyStatus = this.i18n.text('当前会话正在执行或等待确认，暂不可回填', 'Active session is busy or awaiting confirmation');
+        } else if (result.reason === 'bracketed-unsupported') {
+            this.copyStatus = this.i18n.text('当前终端未开启括号粘贴，请改用复制', 'Terminal lacks bracketed paste; use Copy instead');
+        } else {
+            this.copyStatus = this.i18n.text('当前聚焦的窗口不是运行中的 AI 会话', 'Focused pane is not a running AI session');
+        }
+    }
+
     copyDirect(text: string): void {
         try {
             this.workspace.platform.setClipboard({ text });
+            this.copyStatusError = false;
             this.copyStatus = this.i18n.text('已复制提示词', 'Copied');
         } catch {
+            this.copyStatusError = true;
             this.copyStatus = this.i18n.text('无法写入剪贴板', 'Failed to copy');
         }
     }
@@ -806,6 +912,7 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
         this.sessionKey = '';
         this.model = '';
         this.usageCache.clear();
+        this.emitScope();
         void this.load(false);
     }
 
@@ -814,6 +921,7 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
         if (this.sessionKey === sessionKey) return;
         this.sessionKey = sessionKey;
         this.model = '';
+        this.emitScope();
         void this.applySessionScope(++this.loadId);
     }
 
@@ -948,7 +1056,8 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
         this.limited = false;
         this.entry = undefined;
         try {
-            const session = this.session ?? this.workspace.selected;
+            const explicitSession = this.session;
+            const session = explicitSession ?? (this.page === 'history' ? this.workspace.selected : undefined);
             const entry = session ? 'scope' in session ? session : await this.workspace.entryFor(session) : undefined;
             if (id !== this.loadId) return;
             this.entry = entry;
@@ -973,24 +1082,24 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
             }
 
             if (initializeScope) {
-                const originProject = session
-                    ? 'scope' in session ? this.workspace.historyProject(session) : this.workspace.projectFor(session)
-                    : undefined;
+                const originProject = explicitSession
+                    ? ('scope' in explicitSession ? this.workspace.historyProject(explicitSession) : this.workspace.projectFor(explicitSession))
+                    : (this.project ?? (this.workspace.selected ? this.workspace.projectFor(this.workspace.selected) : undefined));
                 this.projectId = originProject?.id ?? this.workspace.projects[0]?.id ?? '';
-                this.sessionKey = entry ? this.keyFor(entry) : '';
+                this.sessionKey = explicitSession && entry ? this.keyFor(entry) : '';
             }
 
             const project = this.workspace.projects.find(item => item.id === this.projectId) ?? this.workspace.projects[0];
             if (project) this.projectId = project.id;
 
             const fetched = project
-                ? (await this.workspace.projectSessions(project, projectLimit + 1 + this.workspace.removedSessions.length))
+                ? (await this.workspace.projectSessions(project, usageSessionLimit + 1 + this.workspace.removedSessions.length))
                     .filter(item => !this.workspace.isHistoryRemoved(item))
                 : entry ? [entry] : [];
             if (id !== this.loadId) return;
 
-            this.limited = fetched.length > projectLimit;
-            const covered = fetched.slice(0, projectLimit);
+            this.limited = fetched.length > usageSessionLimit;
+            const covered = fetched.slice(0, usageSessionLimit);
             const options = covered.map(item => this.optionFor(item));
             if (entry && (!project || this.workspace.historyProject(entry)?.id === project.id)) {
                 const currentOpt = this.optionFor(entry);
@@ -1000,6 +1109,7 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
             if (this.sessionKey && !this.sessionOptions.some(item => item.key === this.sessionKey)) {
                 this.sessionKey = '';
             }
+            this.emitScope();
 
             await this.applySessionScope(id);
         } catch {
@@ -1017,10 +1127,12 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
             ? this.sessionOptions.filter(item => item.key === this.sessionKey)
             : this.sessionOptions;
         this.loading = true;
+        this.loadedCount = 0;
+        this.totalTargetCount = targets.length;
         this.rows = [];
         try {
-            for (let start = 0; start < targets.length && id === this.loadId; start += 8) {
-                const chunk = await Promise.all(targets.slice(start, start + 8).map(async item => {
+            for (let start = 0; start < targets.length && id === this.loadId; start += 12) {
+                const chunk = await Promise.all(targets.slice(start, start + 12).map(async item => {
                     const cached = this.usageCache.get(item.key);
                     if (cached) return cached;
                     const row: SessionUsageRows = { id: item.key, entries: await this.workspace.sessionUsage(item.entry) };
@@ -1029,6 +1141,7 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
                 }));
                 if (id === this.loadId) {
                     this.rows = [...this.rows, ...chunk];
+                    this.loadedCount = this.rows.length;
                     this.cdr.detectChanges();
                 }
             }
@@ -1036,12 +1149,15 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
                 this.models = [...new Set(this.rows.flatMap(row => row.entries.map(item => item.model)))].sort();
                 if (!this.models.includes(this.model)) this.model = '';
                 this.updateReport();
+                this.emitScope();
             }
         } catch {
             if (id === this.loadId) this.error = this.i18n.text('无法读取当前会话数据。', 'Unable to load session data.');
         } finally {
             if (id === this.loadId) {
                 this.loading = false;
+                this.loadedCount = 0;
+                this.totalTargetCount = 0;
                 this.cdr.detectChanges();
             }
         }
