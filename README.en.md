@@ -19,29 +19,29 @@ In real AI-assisted engineering, **a single project often involves multiple AI C
 
 - **Tab chaos & lost sessions** → **Add a project once to auto-import all supported AI CLI sessions**<br>
   Simply add your Windows or WSL 2 project directory -- the workbench **automatically scans and populates existing historical sessions from all supported AI CLIs** under that project. Stop hunting for `--resume <uuid>`; double-click any session to focus or resume it in its exact directory and runtime.
-- **Polling background agents by hand** → **Real-time 5-state sync & smart `New` unread badges**<br>
-  See at a glance which agent is thinking (`Running`), waiting for tool approval (`Waiting`), stopped on an error (`Error`), or idle (`Ready`) across the breathing tab bar, status bar, and sidebar. Completed background tasks light up a `New` badge that clears once viewed.
+- **Polling background agents by hand** → **Real-time 5-state sync & clean running dot-matrix tabs**<br>
+  Native tab index numbers are hidden by default, with a 2×4 matrix spinner placed ahead of running CLI icons. Thinking (`Running`), waiting for approval (`Waiting`), stopped on error (`Error`), and idle (`Ready`) stay synchronized across the breathing tab bar, status bar, and sidebar, with `New` unread badges clearing once viewed.
 - **GUI chat wrappers break native CLI workflows** → **100% official native Tabby terminal**<br>
-  Zero compromises on slash commands, interactive `y/n` prompts, full-screen diffs, Vim keybindings, or native split panes. AI CLI sessions live right beside your regular PowerShell 7, WSL `bash`, and SSH tabs.
-- **Invisible context saturation & rate limits** → **Live telemetry bar + 3-tier usage dashboard**<br>
-  Monitor active model, context window fill (3-color warning bar), cumulative tokens, and `5h / 7d` quota reset countdowns in real time, and click straight into a 52-week heatmap and per-model breakdown.
+  Zero compromises on slash commands, interactive `y/n` prompts, full-screen diffs, Vim keybindings, or native split panes. Right-click any project to launch a PowerShell 7 / WSL shell directly in that directory, or right-click any session to rename it cleanly in the workbench.
+- **Invisible context saturation & rate limits** → **Clickable quota popover & full-project usage dashboard**<br>
+  Monitor active model, context window fill (3-color warning bar), cumulative tokens, and `5h / 7d` quota timers (click the quota pill for a full multi-pool popover), and click the chart button for a full-project 52-week heatmap that automatically includes nested Antigravity subagent usage.
 
 ---
 
 ## Visual Tour
 
-### 1. Live Telemetry Bar & 3-Tier Usage Analytics Dashboard
-Click the `Tokens` pill in the status bar to inspect usage cascadingly by **Project → Session → Model**, complete with a 52-week heatmap, monthly/weekly bar charts, and hover tooltips breaking down Input, Cache Read, and Output tokens.
+### 1. Live Telemetry Bar, Quota Popover & 3-Tier Usage Analytics
+Click the status-bar chart icon or project context menu to inspect **all sessions in the current project** (or click the `Tokens` pill for single-session focus), with a live **Project / Session** scope badge in the modal header, 52-week heatmap, monthly/weekly bars, Input / Cache Read / Output splits, and automatic Antigravity subagent aggregation.
 
 ![Usage Analytics Dashboard](assets/usage-dashboard.png)
 
-### 2. Global Session Search & Slide-Out Prompt History Drawer
-Right-click any project for `0 ms` cached cross-CLI session search, or slide out the Prompt History Drawer to browse, filter, and copy every prompt sent in the current session.
+### 2. Global Session Search & Prompt History Backfill Drawer
+Right-click any project for `0 ms` cached cross-CLI session search or to open a PowerShell 7 / WSL shell in the project folder, and right-click any session to rename it. Slide out the Prompt History Drawer to filter, copy, or safely **backfill** prompts into the active AI CLI input (bracketed paste without auto-sending).
 
 ![Global Session Search and Prompt History Drawer](assets/history-search.png)
 
-### 3. 16 Built-In Themes, Zero-Tuning Typography & Bilingual UI
-Choose from 16 Eye-Care and classic Editor palettes (plus Follow Tabby), enjoy crisp dual-track typography (`Noto Sans SC` + `Cascadia Code`), switch Chinese/English independently of Tabby, and record custom hotkeys.
+### 3. 6 Curated Dark Themes, Zero-Tuning Typography & Bilingual UI
+Choose from 6 curated dark palettes (`Catppuccin Mocha`, `Tokyo Night`, `Dracula`, `Nord`, `Rosé Pine`, `Kanagawa Wave`) plus Follow Tabby, enjoy crisp dual-track typography (`Noto Sans SC` + `Cascadia Code`), independent Chinese/English switching, visual hotkey recording, and low-power hidden-window sleep optimization.
 
 ![Appearance Themes and Dual-Track Typography Settings](assets/appearance-themes.png)
 
@@ -58,7 +58,7 @@ All 8 CLIs include **local history discovery & exact resume**, **5-state live mo
 | **Claude Code** | `claude` | `Model/Effort` · `Ctx %` · `Tokens` · `5h/7d` quota | `CLAUDE_CONFIG_DIR` |
 | **Pi Coding Agent** | `pi` | `Model/Effort` · `Ctx %` · `Tokens` | `PI_CODING_AGENT_DIR` |
 | **OpenCode** | `opencode` | `Model/Effort` · `Ctx %` · `Tokens` | Default Home |
-| **Grok Build** | `grok` | `Model/Effort` · `Ctx %` · `Tokens` | `GROK_HOME` |
+| **Grok Build** | `grok` | `Model/Effort` · `Ctx %` · `Tokens` | Default Home |
 | **Kimi Code** | `kimi` | `Model/Effort` · `Ctx %` · `Tokens` | `KIMI_CODE_HOME` |
 | **GitHub Copilot CLI** | `copilot` | `Model` · `Ctx %` · `Tokens` | `COPILOT_HOME` |
 

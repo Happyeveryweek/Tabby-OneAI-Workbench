@@ -50,7 +50,7 @@ interface FloatingTooltip {
         .quiet,time { color:var(--palette-fg-subtle,color-mix(in srgb,currentColor 70%,transparent)); }
 
         /* 统一自定义圆角下拉框 */
-        .cselect-trigger { width:100%; height:34px; padding:0 10px; border-radius:9px; border:1px solid var(--line);
+        .cselect-trigger { box-sizing:border-box; width:100%; height:34px; padding:0 10px; border-radius:9px; border:1px solid var(--line);
             background:var(--palette-control,var(--theme-bg,#16202c)); display:flex; align-items:center; justify-content:space-between;
             gap:8px; text-align:start; min-width:0; transition:border-color .14s,background .14s,box-shadow .14s; }
         .cselect-trigger:hover:not(:disabled) { background:var(--palette-control-hover,color-mix(in srgb,currentColor 10%,transparent));
@@ -214,29 +214,64 @@ interface FloatingTooltip {
         .disclaimer { display:flex; align-items:center; gap:6px; }
         .disclaimer i { color:var(--palette-warning,#fbbf24); }
 
-        /* 历史提示词抽屉 */
-        .history-toolbar { flex:none; display:flex; align-items:center; gap:8px; padding:10px 14px; border-bottom:1px solid var(--line);
+        /* 历史提示词抽屉（紧凑时间轴样式） */
+        .history-subbar { flex:none; display:flex; flex-direction:column; gap:7px; padding:8px 12px 9px; border-bottom:1px solid var(--line);
             background:color-mix(in srgb,var(--palette-panel,transparent) 55%,var(--palette-surface,transparent)); }
-        .history-search { flex:1; min-width:0; height:31px; padding:0 10px; border-radius:8px; border:1px solid var(--line);
-            background:var(--palette-control,var(--theme-bg,#151c25)); }
-        .history-body { flex:1; min-height:0; overflow-y:auto; padding:12px 14px; }
-        .prompts { margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:10px; }
-        .prompts li { padding:10px 12px; border:1px solid var(--line); border-radius:9px;
-            background:var(--palette-elevated,color-mix(in srgb,currentColor 4%,transparent)); display:flex; flex-direction:column; gap:6px; }
-        .prompt-meta { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:var(--oneai-size-caption); }
-        .prompt-index { font-family:var(--oneai-mono-font,Consolas,monospace); font-weight:600; color:var(--accent);
-            background:color-mix(in srgb,var(--accent) 13%,transparent); padding:1px 6px; border-radius:5px; }
-        pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; color:inherit; font:inherit; line-height:1.55; user-select:text; }
-        .prompt-preview { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
-        .prompt-foot { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-        .prompt-actions { display:inline-flex; align-items:center; gap:6px; flex:none; }
-        .ui-btn.fill-btn { color:var(--accent); border-color:color-mix(in srgb,var(--accent) 42%,var(--line));
+        .history-session-row { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; }
+        .history-session-meta { display:flex; align-items:center; gap:6px; min-width:0; font-size:var(--oneai-size-caption);
+            color:var(--palette-fg-subtle,inherit); }
+        .history-live-dot { width:6px; height:6px; border-radius:50%; background:var(--palette-success,#34d399); flex:none; }
+        .history-session-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--palette-fg-muted,inherit); }
+        .history-session-right { display:inline-flex; align-items:center; gap:5px; flex:none; }
+        .history-id-chip { font-family:var(--oneai-mono-font,Consolas,monospace); font-size:10.5px; padding:1px 6px; border-radius:5px;
+            background:color-mix(in srgb,currentColor 7%,transparent); color:var(--palette-fg-subtle,inherit);
+            border:1px solid color-mix(in srgb,var(--line) 80%,transparent); }
+        .history-refresh-btn { width:24px; height:24px; padding:0; border-radius:6px; border:1px solid transparent; background:transparent;
+            color:var(--palette-fg-subtle,inherit); display:grid; place-items:center; flex:none; }
+        .history-refresh-btn:hover:not(:disabled) { border-color:var(--line); background:var(--palette-control-hover,color-mix(in srgb,currentColor 8%,transparent)); color:inherit; }
+        .history-search-wrap { position:relative; display:flex; align-items:center; }
+        .history-search-wrap i { position:absolute; left:9px; font-size:11px; color:var(--palette-fg-faint,color-mix(in srgb,currentColor 50%,transparent)); pointer-events:none; }
+        .history-search { box-sizing:border-box; width:100%; min-width:0; height:28px; padding:0 9px 0 27px; border-radius:7px; border:1px solid var(--line);
+            background:var(--palette-control,var(--theme-bg,#151c25)); font-size:var(--oneai-size-caption); }
+        .history-search:focus { outline:none; border-color:var(--accent); }
+        .history-body { flex:1; min-height:0; overflow-y:auto; padding:10px 12px 12px; }
+        .prompts { position:relative; margin:0; padding:0 0 0 15px; list-style:none; display:flex; flex-direction:column; gap:7px; }
+        .prompts::before { content:''; position:absolute; left:3.5px; top:12px; bottom:12px; width:1px;
+            background:color-mix(in srgb,var(--palette-fg-faint,currentColor) 32%,transparent); }
+        .prompts li { position:relative; padding:8px 10px; border:1px solid var(--line); border-radius:9px;
+            background:var(--palette-elevated,color-mix(in srgb,currentColor 4%,transparent)); display:flex; flex-direction:column; gap:4px;
+            transition:border-color .14s,background .14s; }
+        .prompts li.expandable { cursor:pointer; }
+        .prompts li:hover { border-color:var(--palette-line-strong,color-mix(in srgb,currentColor 26%,transparent)); }
+        .prompts li::before { content:''; position:absolute; left:-15px; top:12px; width:7px; height:7px; border-radius:50%; box-sizing:border-box;
+            border:1.5px solid var(--palette-fg-faint,color-mix(in srgb,currentColor 45%,transparent));
+            background:var(--oneai-opaque-base,light-dark(#f4f7fb,#151d28)); z-index:1; }
+        .prompts li.is-latest { border-color:color-mix(in srgb,var(--palette-success,#34d399) 34%,var(--line));
+            background:color-mix(in srgb,var(--palette-success,#34d399) 6%,var(--palette-elevated,transparent)); }
+        .prompts li.is-latest::before { border:0; background:var(--palette-success,#34d399);
+            box-shadow:0 0 0 3px color-mix(in srgb,var(--palette-success,#34d399) 22%,transparent); }
+        .prompt-meta { display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px; line-height:1.2; }
+        .prompt-meta-left { display:inline-flex; align-items:center; gap:6px; min-width:0; }
+        .prompt-index { font-family:var(--oneai-mono-font,Consolas,monospace); font-weight:700; color:var(--accent); }
+        .prompts li.is-latest .prompt-index { color:var(--palette-success,#34d399); }
+        .prompt-time { font-family:var(--oneai-mono-font,Consolas,monospace); font-size:10.5px; color:var(--palette-fg-subtle,inherit); opacity:.82; }
+        .prompt-actions { display:inline-flex; align-items:center; gap:4px; flex:none; opacity:.72; transition:opacity .12s; }
+        .prompts li:hover .prompt-actions,.prompts li:focus-within .prompt-actions { opacity:1; }
+        .prompt-mini-btn { height:20px; padding:0 6px; border-radius:5px; border:1px solid var(--line);
+            background:var(--palette-control,transparent); font-size:10.5px; line-height:1;
+            display:inline-flex; align-items:center; justify-content:center; }
+        .prompt-mini-btn:hover:not(:disabled) { border-color:var(--palette-line-strong,var(--line)); background:var(--palette-control-hover,color-mix(in srgb,currentColor 10%,transparent)); }
+        .prompt-mini-btn.fill-btn { color:var(--accent); border-color:color-mix(in srgb,var(--accent) 40%,var(--line));
             background:color-mix(in srgb,var(--accent) 10%,transparent); }
-        .ui-btn.fill-btn:hover:not(:disabled) { background:color-mix(in srgb,var(--accent) 20%,transparent); }
-        .ui-btn.fill-btn:disabled { opacity:.42; cursor:not-allowed; }
-        .prompt-toggle { border:0; background:transparent; color:var(--accent); padding:2px 5px; border-radius:5px;
-            font-size:var(--oneai-size-caption); }
-        .prompt-toggle:hover { background:color-mix(in srgb,var(--accent) 12%,transparent); }
+        .prompt-mini-btn.fill-btn:hover:not(:disabled) { background:color-mix(in srgb,var(--accent) 22%,transparent); }
+        .prompt-mini-btn.fill-btn:disabled { opacity:.38; cursor:not-allowed; }
+        pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--palette-fg,inherit); font:inherit;
+            font-size:var(--oneai-size-meta); line-height:1.48; user-select:text; }
+        .prompt-preview { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
+        .prompt-expand-hint { align-self:flex-start; border:0; background:transparent; color:var(--accent); padding:1px 0 0;
+            font-size:11px; opacity:.85; }
+        .prompt-expand-hint:hover { opacity:1; text-decoration:underline; }
+        .history-footer { padding:7px 14px; font-size:11px; }
         .copy-menu { position:fixed; inset:auto; margin:0; padding:5px; border:1px solid var(--palette-line-strong,var(--line)); border-radius:10px;
             color:inherit; background-color:var(--oneai-opaque-base,light-dark(#f4f7fb,#151d28));
             background-image:linear-gradient(var(--palette-elevated,var(--theme-bg-more,#18212b)),var(--palette-elevated,var(--theme-bg-more,#18212b)));
@@ -276,43 +311,56 @@ interface FloatingTooltip {
 
         <!-- 历史提示词视图 -->
         <ng-container *ngIf="page === 'history'; else usageView">
-            <div class="history-toolbar">
-                <img *ngIf="brand as cli" width="16" height="16" [src]="cli.source" [alt]="cli.name">
-                <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px" [title]="title">{{ title }}</strong>
-                <span class="filter-badge neutral">{{ filteredPrompts.length }} {{ i18n.text('条', 'items') }}</span>
-                <input type="search" class="history-search" [placeholder]="i18n.text('搜索本会话提示词…', 'Search prompts in this session…')" [attr.aria-label]="i18n.text('搜索提示词', 'Search prompts')"
-                    [value]="historyQuery" (input)="setHistoryQuery($any($event.target).value)">
-                <button type="button" class="ui-btn small" (click)="load()" [disabled]="loading">{{ i18n.text('刷新', 'Refresh') }}</button>
+            <div class="history-subbar">
+                <div class="history-session-row">
+                    <div class="history-session-meta" [title]="title">
+                        <span class="history-live-dot" aria-hidden="true"></span>
+                        <img *ngIf="brand as cli" width="13" height="13" [src]="cli.source" [alt]="cli.name" style="flex:none">
+                        <span class="history-session-title">{{ (brand?.name ? brand!.name + ' · ' : '') + title }}</span>
+                    </div>
+                    <div class="history-session-right">
+                        <span *ngIf="shortSessionId" class="history-id-chip" [title]="entry?.id">{{ shortSessionId }}</span>
+                        <button type="button" class="history-refresh-btn" [disabled]="loading" [title]="i18n.text('刷新历史提示词', 'Refresh prompts')" [attr.aria-label]="i18n.text('刷新', 'Refresh')" (click)="load()">
+                            <i class="fas fa-sync-alt" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                </div>
+                <div class="history-search-wrap">
+                    <i class="fas fa-search" aria-hidden="true"></i>
+                    <input type="search" class="history-search" [placeholder]="i18n.text('搜索提示词…', 'Search prompts…')" [attr.aria-label]="i18n.text('搜索提示词', 'Search prompts')"
+                        [value]="historyQuery" (input)="setHistoryQuery($any($event.target).value)">
+                </div>
             </div>
             <p *ngIf="loading" class="status-msg quiet" role="status">{{ loadingMessage }}</p>
             <p *ngIf="error" class="status-msg error" role="alert">{{ error }}</p>
             <div *ngIf="!loading && !error" class="history-body">
                 <ol *ngIf="filteredPrompts.length" class="prompts">
-                    <li *ngFor="let prompt of filteredPrompts; trackBy: byOrder" tabindex="0"
+                    <li *ngFor="let prompt of filteredPrompts; let idx = index; trackBy: byOrder" tabindex="0"
+                        [class.is-latest]="idx === 0 && !historyQuery" [class.expandable]="prompt.expandable"
+                        (click)="togglePromptCard($event, prompt)"
                         (contextmenu)="openCopyMenu($event, prompt)" (keydown.shift.f10)="openCopyMenu($event, prompt)">
                         <div class="prompt-meta">
-                            <span class="prompt-index">#{{ prompt.order < 10 ? '0' + prompt.order : prompt.order }}</span>
-                            <time *ngIf="prompt.at">{{ prompt.at | date:'yyyy-MM-dd HH:mm' }}</time>
+                            <span class="prompt-meta-left">
+                                <span class="prompt-index">#{{ prompt.order }}</span>
+                                <time *ngIf="prompt.at" class="prompt-time" [title]="prompt.at | date:'yyyy-MM-dd HH:mm:ss'">{{ formatPromptTime(prompt.at) }}</time>
+                            </span>
+                            <span class="prompt-actions">
+                                <button type="button" class="prompt-mini-btn fill-btn" [disabled]="!canBackfill" [title]="backfillTitle" (click)="$event.stopPropagation(); backfillDirect(prompt.text)">{{ i18n.text('回填', 'Fill') }}</button>
+                                <button type="button" class="prompt-mini-btn" (click)="$event.stopPropagation(); copyDirect(prompt.text)">{{ i18n.text('复制', 'Copy') }}</button>
+                            </span>
                         </div>
                         <pre *ngIf="prompt.open; else excerpt">{{ prompt.text }}</pre>
                         <ng-template #excerpt><pre class="prompt-preview">{{ prompt.preview }}</pre></ng-template>
-                        <div class="prompt-foot">
-                            <button *ngIf="prompt.expandable" type="button" class="prompt-toggle" [attr.aria-expanded]="prompt.open"
-                                (click)="prompt.open = !prompt.open">{{ prompt.open ? i18n.text('收起全文', 'Show less') : i18n.text('展开全文', 'Show more') }}</button>
-                            <span *ngIf="!prompt.expandable"></span>
-                            <div class="prompt-actions">
-                                <button type="button" class="ui-btn small fill-btn" [disabled]="!canBackfill" [title]="backfillTitle" (click)="backfillDirect(prompt.text)">{{ i18n.text('回填', 'Fill') }}</button>
-                                <button type="button" class="ui-btn small" (click)="copyDirect(prompt.text)">{{ i18n.text('复制', 'Copy') }}</button>
-                            </div>
-                        </div>
+                        <button *ngIf="prompt.expandable" type="button" class="prompt-expand-hint" [attr.aria-expanded]="prompt.open"
+                            (click)="$event.stopPropagation(); prompt.open = !prompt.open">{{ prompt.open ? i18n.text('收起', 'Collapse') : i18n.text('展开全文', 'Expand') }}</button>
                     </li>
                 </ol>
                 <p *ngIf="!filteredPrompts.length" class="quiet" style="text-align:center;padding:24px 0">
                     {{ prompts.length ? i18n.text('没有匹配的历史提示词。', 'No matching prompt history.') : entry ? i18n.text('这条会话暂无可读取的提示词记录。', 'No readable prompts recorded in this session.') : i18n.text('当前终端还没有可读取的会话记录。', 'No session records available yet for this terminal.') }}
                 </p>
             </div>
-            <footer class="panel-footer">
-                <span>{{ i18n.text('支持回填到当前会话输入框（不自动发送）或复制。', 'Fill into active session input (without sending) or copy.') }}</span>
+            <footer class="panel-footer history-footer">
+                <span>{{ i18n.text('共 ' + filteredPrompts.length + ' 条 · 点击展开', filteredPrompts.length + ' prompts · Click to expand') }}</span>
                 <span *ngIf="copyStatus" role="status" [style.color]="copyStatusError ? 'var(--palette-danger,#fb7185)' : 'var(--palette-success,#34d399)'">{{ copyStatus }}</span>
             </footer>
         </ng-container>
@@ -692,6 +740,32 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
     get brand() {
         const session = this.session ?? this.workspace.selected;
         return session && cliBrand('scope' in session ? session.cli?.executable ?? 'codex' : session.executable);
+    }
+
+    get shortSessionId(): string {
+        const id = this.entry?.id?.trim();
+        if (!id) return '';
+        return id.length > 13 ? `${id.slice(0, 13)}…` : id;
+    }
+
+    formatPromptTime(at?: number): string {
+        if (!at) return '';
+        const d = new Date(at);
+        const now = new Date();
+        const pad = (n: number) => String(n).padStart(2, '0');
+        const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) {
+            return hm;
+        }
+        return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`;
+    }
+
+    togglePromptCard(event: MouseEvent, prompt: { open: boolean; expandable: boolean }): void {
+        if (!prompt.expandable) return;
+        const target = event.target as HTMLElement | null;
+        if (target?.closest('button')) return;
+        if (window.getSelection()?.toString()) return;
+        prompt.open = !prompt.open;
     }
 
     setHistoryQuery(query: string): void {

@@ -10,21 +10,21 @@
 - **Project-First Hierarchy (`Project → AI CLI → Session`)**: The workbench is organized around your projects -- a single project can run multiple AI CLIs together, and each CLI can hold multiple active or historical sessions.
 - Click **+ Add Project** at the bottom of the left sidebar, pick your runtime (`PowerShell 7` or any installed `WSL` distribution), and choose or enter your project folder.
 - **Automatic Session Discovery**: Right after you add a project directory, you do not need to manually import anything -- the workbench **automatically scans and adds all historical sessions from supported AI CLIs** matching that folder, grouped by CLI alongside the Git branch and runtime badge (`WIN` / `WSL`).
-- Click the **pin icon** on a project row to pin it to the top. Right-click any project to **Start New Session**, **Search Session History…**, **Open Project Folder** (auto-translating WSL paths to `\\wsl.localhost\...`), or **View Project Usage**.
+- Click the **pin icon** on a project row to pin it to the top. Right-click any project to **Start New Session**, **Search Session History…**, **Refresh Session History**, **View Project Usage**, **Open PowerShell 7 / WSL Shell** (directly inside the project directory), or **Open Project Folder** (auto-translating WSL paths to `\\wsl.localhost\...`).
 
 ![Add Project, Multi-Account Launch, Close Guard, and Context Menus](../assets/guide-project-and-dialogs.png)
 
 ### 2. Launch & Resume Sessions
 - **New Session**: Right-click a project → **Start New Session** (only CLIs detected in that runtime are listed). Once your first message is written to disk, the sidebar title, prompt history drawer, and token counters bind automatically.
 - **Resume History**: Double-click any historical session in the sidebar to resume it in a native Tabby tab using its exact directory, environment variables, and session ID. If already open, double-clicking focuses the existing pane.
-- **Progressive List**: Each CLI group shows the latest `2` sessions by default; click **More sessions…** to expand in `+3` steps or **Collapse sessions** to fold back.
+- **Progressive List & Session Rename**: Each CLI group shows the latest `2` sessions by default; click **More sessions…** to expand in `+3` steps or **Collapse sessions** to fold back. Right-click any active or historical session to **Rename Session** (or reset to default) -- applies only to the workbench and Tabby tab title without mutating native CLI files.
 
 ### 3. Understanding the 5 Runtime States & `New` Badges
 All states stay synchronized across the **tab bottom `.colorbar`**, **session telemetry bar**, **sidebar CLI group pills**, and **session dots**:
 
 | State | Color | Meaning |
 | :--- | :---: | :--- |
-| **`Running`** | Emerald | Agent is thinking, running tools, or executing background subagents (soft breathing tab bar) |
+| **`Running`** | Emerald | Agent is thinking, running tools, or executing background subagents (2×4 matrix spinner in sidebar, status bar & ahead of native tab icon + soft breathing tab bar) |
 | **`Waiting`** | Amber | Agent is paused waiting for user confirmation or permission (`Allow once`, `[y/n]`) |
 | **`Ready`** | Cyan-Blue | Session is live and idle at the prompt, ready for your next instruction |
 | **`Error`** | Coral Red | The turn stopped on an API, quota, or auth error (auto-retries remain `Running`) |
@@ -34,22 +34,22 @@ All states stay synchronized across the **tab bottom `.colorbar`**, **session te
 - **Close Guard**: Attempting to close a tab or Tabby window while tasks are `Running` or `Waiting` opens a confirmation dialog to prevent accidentally killing active agents.
 
 ### 4. Telemetry Bar, Usage Dashboard & Prompt History Drawer
-- **Live Telemetry Bar**: Dynamically renders only metric pills supported and populated by the active CLI (`Tokens`, `5h / 7d` quota & reset timers, `Model / Effort`, 3-color `Ctx` bar). Codex includes a manual online quota refresh button.
-- **Usage Dashboard**: Click the `Tokens` pill or chart icon to filter cascadingly by **Project → Session → Model** across Last 12 Months (52-week heatmap), This Month, or This Week (daily bar charts), with hover tooltips detailing Input, Cache Read, and Output splits.
+- **Live Telemetry Bar & Quota Popover**: Dynamically renders only metric pills supported and populated by the active CLI (`Tokens`, `5h / 7d` quota & reset timers, `Model / Effort`, 3-color `Ctx` bar). Click the quota pill to open a multi-pool quota popover with exact countdowns and token breakdowns.
+- **Usage Dashboard**: Clicking the toolbar chart icon or project menu defaults to **all sessions in the current project** (while clicking the `Tokens` pill or a session's menu focuses on that single session), indicated by a live **Project / Session** badge next to the modal title. Supports **Project → Session → Model** cascading filters across up to 500 sessions, automatically merges nested Antigravity subagent usage, and displays 52-week heatmaps plus monthly/weekly bars.
 
 ![Usage Analytics Dashboard](../assets/usage-dashboard.png)
 
-- **Prompt History Drawer & Global Session Search**: Click the clock icon (or press `Ctrl-Alt-Shift-H`) to slide out all user prompts for the active session in reverse chronological order with keyword search, expand/collapse, and one-click copy; right-click any project for `0 ms` cached cross-CLI session search.
+- **Prompt History Drawer & Global Session Search**: Click the clock icon (or press `Ctrl-Alt-Shift-H`) to slide out all user prompts for the active session in reverse chronological order with keyword search, expand/collapse, one-click copy, and safe **Backfill** into the active focused AI CLI input (bracketed paste without sending); right-click any project for `0 ms` cached cross-CLI session search.
 
 ![Global Session Search and Prompt History Drawer](../assets/history-search.png)
 
 ### 5. Settings, Multi-Account Directories & Shortcuts
 Click the **gear icon** at the bottom right of the sidebar (or press `Ctrl-Alt-Shift-O`):
-- **Appearance**: Switch **简体中文 / English** independently of Tabby, adjust font size, search any installed system font, and pick from 16 Eye-Care & Editor themes.
+- **Appearance**: Switch **简体中文 / English** independently of Tabby, adjust font size, search any installed system font, and pick from 6 curated dark themes (`Catppuccin Mocha`, `Tokyo Night`, `Dracula`, `Nord`, `Rosé Pine`, `Kanagawa Wave`) plus Follow Tabby.
 
 ![Appearance and Typography Settings](../assets/appearance-themes.png)
 
-- **CLI Directories**: Configure multiple data directories / accounts for `Codex`, `Claude Code`, `Pi`, `Kimi Code`, `Grok Build`, and `GitHub Copilot`, with real-time path existence badges.
+- **CLI Directories**: Pick the runtime first (defaults to your active project's runtime), then choose an AI CLI (installed CLIs appear first with Multi-dir / Fixed badges) to configure multiple data directories / accounts for `Codex`, `Claude Code`, `Pi`, `Kimi Code`, and `GitHub Copilot` with live path existence checks.
 
 ![CLI Environment and Multi-Account Directories](../assets/guide-cli-directories.png)
 

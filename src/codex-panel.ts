@@ -5,7 +5,7 @@ import { defaultAccount } from './codex';
 import type { CodexScope } from './codex';
 import { defaultDirectoryId, directoryVariables, kimiCodeDirectoryId } from './cli-directories';
 import type { CliDirectory } from './cli-directories';
-import { supportedCli } from './cli-icons';
+import { cliBrand, supportedCli } from './cli-icons';
 import { WorkbenchI18n } from './i18n';
 import { WorkspaceService } from './workspace';
 
@@ -22,15 +22,20 @@ interface DirectoryRow { id: string; name: string; directory: string; exists?: b
         button:disabled { opacity:.55; cursor:not-allowed; }
         .section-title { margin:0 0 2px; font-size:calc(var(--oneai-size) * 1.15); font-weight:600; }
         .section-desc { margin:0; font-size:var(--oneai-size-meta); color:var(--palette-fg-subtle,color-mix(in srgb,currentColor 72%,transparent)); }
-        .filter-card { border:1px solid var(--line); border-radius:9px; padding:13px 14px;
+        .filter-card { box-sizing:border-box; border:1px solid var(--line); border-radius:9px; padding:13px 14px;
             background:var(--palette-elevated,color-mix(in srgb,currentColor 4%,transparent));
             display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
         .filter-field { display:flex; flex-direction:column; gap:5px; min-width:0; }
+        .filter-label-row { display:flex; align-items:center; justify-content:space-between; gap:6px; min-width:0; }
         .filter-label { font-size:var(--oneai-size-caption); font-weight:600;
             color:var(--palette-fg-subtle,color-mix(in srgb,currentColor 72%,transparent)); }
+        .filter-pill { font-size:var(--oneai-size-small); padding:1px 6px; border-radius:999px;
+            background:color-mix(in srgb,currentColor 8%,transparent); color:var(--palette-fg-subtle,inherit); white-space:nowrap; }
+        .filter-pill.ok { color:var(--palette-success,light-dark(#096b4c,#34d399));
+            background:color-mix(in srgb,var(--palette-success,light-dark(#096b4c,#34d399)) 14%,transparent); }
 
         /* 统一自定义圆角下拉框 */
-        .cselect-trigger { width:100%; height:34px; padding:0 10px; border-radius:9px; border:1px solid var(--line);
+        .cselect-trigger { box-sizing:border-box; width:100%; height:34px; padding:0 10px; border-radius:9px; border:1px solid var(--line);
             background:var(--palette-control,var(--theme-bg,#151c25)); display:flex; align-items:center; justify-content:space-between;
             gap:8px; text-align:start; min-width:0; }
         .cselect-trigger:hover:not(:disabled) { background:var(--palette-control-hover,color-mix(in srgb,currentColor 10%,transparent));
@@ -41,7 +46,7 @@ interface DirectoryRow { id: string; name: string; directory: string; exists?: b
         .cselect-text { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
         .cselect-arrow { color:var(--palette-fg-subtle,inherit); flex:none; transition:transform .15s; }
         .cselect-trigger[aria-expanded="true"] .cselect-arrow { transform:rotate(180deg); color:var(--accent); }
-        .cselect-popover { position:fixed; z-index:95; min-width:190px; max-height:260px; overflow-y:auto; padding:5px;
+        .cselect-popover { box-sizing:border-box; position:fixed; z-index:95; min-width:220px; max-height:280px; overflow-y:auto; padding:5px;
             border-radius:11px; background-color:var(--oneai-opaque-base,light-dark(#f4f7fb,#151d28));
             background-image:linear-gradient(var(--palette-surface,var(--theme-bg-more,#18222e)),var(--palette-surface,var(--theme-bg-more,#18222e)));
             border:1px solid var(--palette-line-strong,var(--line)); box-shadow:0 14px 36px #0007; display:flex; flex-direction:column; gap:2px; }
@@ -52,14 +57,18 @@ interface DirectoryRow { id: string; name: string; directory: string; exists?: b
             background-clip:content-box; min-height:28px; }
         .cselect-popover:hover::-webkit-scrollbar-thumb { background-color:color-mix(in srgb,var(--palette-fg-subtle,currentColor) 34%,transparent); }
         .cselect-popover::-webkit-scrollbar-thumb:hover { background-color:color-mix(in srgb,var(--palette-fg-subtle,currentColor) 58%,transparent); }
-        .cselect-option { width:100%; padding:7px 9px; border:0; border-radius:7px; background:transparent;
+        .cselect-option { box-sizing:border-box; width:100%; padding:7px 9px; border:0; border-radius:7px; background:transparent;
             color:var(--palette-fg-muted,inherit); display:flex; align-items:center; gap:8px; text-align:start; }
-        .cselect-option:hover { background:var(--palette-hover,color-mix(in srgb,currentColor 8%,transparent)); color:var(--palette-fg,inherit); }
+        .cselect-option.uninstalled { opacity:.68; }
+        .cselect-option:hover { background:var(--palette-hover,color-mix(in srgb,currentColor 8%,transparent)); color:var(--palette-fg,inherit); opacity:1; }
         .cselect-option.selected { background:var(--palette-selected,color-mix(in srgb,var(--accent) 18%,transparent));
-            color:var(--palette-fg,inherit); font-weight:600; }
+            color:var(--palette-fg,inherit); font-weight:600; opacity:1; }
         .cselect-opt-label { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
         .cselect-opt-meta { font-size:var(--oneai-size-small); padding:1px 5px; border-radius:5px;
             background:color-mix(in srgb,currentColor 8%,transparent); color:var(--palette-fg-subtle,inherit); flex:none; }
+        .cselect-opt-meta.multi { color:var(--accent); background:color-mix(in srgb,var(--accent) 13%,transparent); }
+        .cselect-opt-meta.installed { color:var(--palette-success,light-dark(#096b4c,#34d399));
+            background:color-mix(in srgb,var(--palette-success,light-dark(#096b4c,#34d399)) 14%,transparent); }
         .cselect-opt-check { width:14px; color:var(--accent); flex:none; text-align:center; }
 
         .directory-heading,.directory-heading > div,.row-main,.directory-detail { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
@@ -84,7 +93,7 @@ interface DirectoryRow { id: string; name: string; directory: string; exists?: b
             border-color:color-mix(in srgb,var(--accent) 42%,var(--line)); }
         .form label { display:grid; gap:5px; flex:1 1 8em; min-width:0; font-size:var(--oneai-size-caption); font-weight:600; }
         .form .directory-input { flex-grow:2; }
-        .ui-input { min-width:0; width:100%; height:33px; padding:0 10px; border-radius:8px; border:1px solid var(--line);
+        .ui-input { box-sizing:border-box; min-width:0; width:100%; height:33px; padding:0 10px; border-radius:8px; border:1px solid var(--line);
             background:var(--palette-control,var(--theme-bg,#151c25)); font-weight:400; }
         .directory-list { margin:0; padding:0; list-style:none; overflow:hidden; }
         .directory-list li { padding:12px 14px; }
@@ -119,7 +128,24 @@ interface DirectoryRow { id: string; name: string; directory: string; exists?: b
 
         <div class="filter-card">
             <div class="filter-field">
-                <span class="filter-label">AI CLI</span>
+                <div class="filter-label-row">
+                    <span class="filter-label">{{ i18n.text('运行环境', 'Runtime') }}</span>
+                    <span class="filter-pill">{{ distro ? 'Linux' : 'Windows' }}</span>
+                </div>
+                <button #envTrigger type="button" class="cselect-trigger" [attr.aria-label]="i18n.text('目录运行环境', 'Directory runtime environment')"
+                    [attr.aria-expanded]="openMenu === 'env'" [disabled]="busy"
+                    (click)="toggleMenu('env', envTrigger, $event)">
+                    <span class="cselect-value"><span class="cselect-text">{{ distro ? 'WSL · ' + distro : 'PowerShell 7' }}</span></span>
+                    <i class="fas fa-angle-down cselect-arrow" aria-hidden="true"></i>
+                </button>
+            </div>
+            <div class="filter-field">
+                <div class="filter-label-row">
+                    <span class="filter-label">AI CLI</span>
+                    <span *ngIf="installedLoaded" class="filter-pill" [class.ok]="isCliInstalled(executable)">
+                        {{ isCliInstalled(executable) ? i18n.text('当前环境已安装', 'Installed') : i18n.text('当前环境未安装', 'Not installed') }}
+                    </span>
+                </div>
                 <button #cliTrigger type="button" class="cselect-trigger" aria-label="AI CLI"
                     [attr.aria-expanded]="openMenu === 'cli'" [disabled]="busy"
                     (click)="toggleMenu('cli', cliTrigger, $event)">
@@ -130,29 +156,11 @@ interface DirectoryRow { id: string; name: string; directory: string; exists?: b
                     <i class="fas fa-angle-down cselect-arrow" aria-hidden="true"></i>
                 </button>
             </div>
-            <div class="filter-field">
-                <span class="filter-label">{{ i18n.text('运行环境', 'Runtime') }}</span>
-                <button #envTrigger type="button" class="cselect-trigger" [attr.aria-label]="i18n.text('目录运行环境', 'Directory runtime environment')"
-                    [attr.aria-expanded]="openMenu === 'env'" [disabled]="busy"
-                    (click)="toggleMenu('env', envTrigger, $event)">
-                    <span class="cselect-value"><span class="cselect-text">{{ distro ? 'WSL · ' + distro : 'PowerShell 7' }}</span></span>
-                    <i class="fas fa-angle-down cselect-arrow" aria-hidden="true"></i>
-                </button>
-            </div>
         </div>
 
         <div *ngIf="openMenu" class="cselect-popover" role="listbox"
             [style.left.px]="menuLeft" [style.top.px]="menuTop" [style.width.px]="menuWidth"
             (click)="$event.stopPropagation()">
-            <ng-container *ngIf="openMenu === 'cli'">
-                <button *ngFor="let cli of cliOptions; trackBy: byExec" type="button" class="cselect-option"
-                    [class.selected]="cli.executable === executable" (click)="selectCli($any(cli.executable))">
-                    <img width="15" height="15" [src]="cli.source" [class.codex-mark]="cli.executable === 'codex'" alt="">
-                    <span class="cselect-opt-label">{{ cli.name }}</span>
-                    <span class="cselect-opt-meta">{{ cli.executable }}</span>
-                    <span class="cselect-opt-check">{{ cli.executable === executable ? '✓' : '' }}</span>
-                </button>
-            </ng-container>
             <ng-container *ngIf="openMenu === 'env'">
                 <button type="button" class="cselect-option" [class.selected]="!distro" (click)="selectDistro('')">
                     <span class="cselect-opt-label">PowerShell 7</span>
@@ -164,6 +172,22 @@ interface DirectoryRow { id: string; name: string; directory: string; exists?: b
                     <span class="cselect-opt-label">WSL · {{ item }}</span>
                     <span class="cselect-opt-meta">Linux</span>
                     <span class="cselect-opt-check">{{ item === distro ? '✓' : '' }}</span>
+                </button>
+            </ng-container>
+            <ng-container *ngIf="openMenu === 'cli'">
+                <button *ngFor="let cli of cliOptions; trackBy: byExec" type="button" class="cselect-option"
+                    [class.selected]="cli.executable === executable"
+                    [class.uninstalled]="installedLoaded && !isCliInstalled(cli.executable)"
+                    (click)="selectCli($any(cli.executable))">
+                    <img width="15" height="15" [src]="cli.source" [class.codex-mark]="cli.executable === 'codex'" alt="">
+                    <span class="cselect-opt-label">{{ cli.name }}</span>
+                    <span class="cselect-opt-meta" [class.multi]="supportsCustomDir(cli.executable)">
+                        {{ supportsCustomDir(cli.executable) ? i18n.text('多目录', 'Multi-dir') : i18n.text('固定路径', 'Fixed') }}
+                    </span>
+                    <span *ngIf="installedLoaded" class="cselect-opt-meta" [class.installed]="isCliInstalled(cli.executable)">
+                        {{ isCliInstalled(cli.executable) ? i18n.text('已安装', 'Installed') : i18n.text('未安装', 'Missing') }}
+                    </span>
+                    <span class="cselect-opt-check">{{ cli.executable === executable ? '✓' : '' }}</span>
                 </button>
             </ng-container>
         </div>
@@ -232,8 +256,12 @@ export class CliDirectoriesPanel implements OnInit, OnDestroy {
     menuTop = 0;
     menuWidth = 200;
     private loadId = 0;
+    private cliProbeId = 0;
     private langSubscription?: Subscription;
-    readonly cliOptions = supportedCli.filter(cli => Object.prototype.hasOwnProperty.call(variables, cli.executable));
+    private readonly baseCliOptions = supportedCli.filter(cli => Object.prototype.hasOwnProperty.call(variables, cli.executable));
+    cliOptions = [...this.baseCliOptions];
+    private installedClis = new Set<string>();
+    installedLoaded = false;
     readonly byId = (_: number, row: DirectoryRow) => row.id;
     readonly byExec = (_: number, cli: { executable: string }) => cli.executable;
     readonly byValue = (_: number, value: string) => value;
@@ -259,13 +287,59 @@ export class CliDirectoriesPanel implements OnInit, OnDestroy {
             void this.load();
             this.cdr.markForCheck();
         });
+        const activeTask = this.workspace.selected;
+        const activeProject = (activeTask ? this.workspace.projectFor(activeTask) : undefined) ?? this.workspace.projects[0];
+        this.distro = activeProject?.distro;
+        const activeCli = activeTask ? cliBrand(activeTask.executable)?.executable : undefined;
+        if (activeCli && Object.prototype.hasOwnProperty.call(variables, activeCli)) {
+            this.executable = activeCli as ListedCli;
+        }
         const existing = [...new Set(this.workspace.projects.map(item => item.distro).filter((item): item is string => Boolean(item)))];
         this.distros = existing;
         void distributions().then(items => {
             this.distros = [...new Set([...items, ...existing])];
             this.cdr.markForCheck();
         });
+        void this.loadAvailableClis(this.distro);
         void this.load();
+    }
+
+    isCliInstalled(exec: string): boolean {
+        return this.installedClis.has(exec);
+    }
+
+    supportsCustomDir(exec: string): boolean {
+        return Boolean(variables[exec as ListedCli]);
+    }
+
+    private rebuildCliOptions(): void {
+        if (!this.installedLoaded) {
+            this.cliOptions = [...this.baseCliOptions];
+            return;
+        }
+        const installed = this.baseCliOptions.filter(cli => this.installedClis.has(cli.executable));
+        const missing = this.baseCliOptions.filter(cli => !this.installedClis.has(cli.executable));
+        this.cliOptions = [...installed, ...missing];
+    }
+
+    private async loadAvailableClis(distro?: string): Promise<void> {
+        const probeId = ++this.cliProbeId;
+        this.installedLoaded = false;
+        this.installedClis.clear();
+        this.rebuildCliOptions();
+        try {
+            const available = await this.workspace.availableCli(distro);
+            if (probeId !== this.cliProbeId) return;
+            this.installedClis = new Set(available);
+            this.installedLoaded = true;
+            this.rebuildCliOptions();
+        } catch {
+            if (probeId !== this.cliProbeId) return;
+            this.installedLoaded = false;
+            this.rebuildCliOptions();
+        } finally {
+            if (probeId === this.cliProbeId) this.cdr.markForCheck();
+        }
     }
 
     ngOnDestroy(): void {
@@ -297,7 +371,7 @@ export class CliDirectoriesPanel implements OnInit, OnDestroy {
             return;
         }
         const rect = trigger.getBoundingClientRect();
-        this.menuWidth = Math.max(rect.width, 200);
+        this.menuWidth = Math.max(rect.width, 248);
         this.menuLeft = Math.min(Math.max(8, rect.left), window.innerWidth - this.menuWidth - 8);
         this.menuTop = rect.bottom + 5;
         this.openMenu = menu;
@@ -315,6 +389,7 @@ export class CliDirectoriesPanel implements OnInit, OnDestroy {
         const next = distro || undefined;
         if (this.distro === next) return;
         this.distro = next;
+        void this.loadAvailableClis(this.distro);
         this.changeSelection();
     }
 

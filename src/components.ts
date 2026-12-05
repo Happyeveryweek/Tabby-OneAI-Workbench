@@ -286,7 +286,7 @@ const theme = `
             font-size:var(--oneai-size-meta); font-weight:500; white-space:nowrap; }
         .browse-btn:disabled { opacity:.55; cursor:not-allowed; }
         .dir-hint { margin:0; font-size:var(--oneai-size-caption); opacity:.75; line-height:1.45; }
-        .cselect-trigger { width:100%; height:34px; padding:0 10px; border-radius:8px; border:1px solid var(--oneai-line);
+        .cselect-trigger { box-sizing:border-box; width:100%; height:34px; padding:0 10px; border-radius:8px; border:1px solid var(--oneai-line);
             background:var(--palette-control,var(--theme-bg,#141b24)); display:flex; align-items:center; justify-content:space-between;
             gap:8px; font-weight:400; }
         .cselect-popover { position:fixed; z-index:99; min-width:200px; padding:5px; border-radius:11px;

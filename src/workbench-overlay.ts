@@ -95,8 +95,10 @@ interface RemovedProjectGroup {
         dialog.search { box-sizing:border-box; width:min(760px, calc(100vw - 28px)); height:min(620px, calc(100dvh - 54px)); }
         dialog.usage { box-sizing:border-box; width:min(1100px, calc(100vw - 28px)); height:min(800px, calc(100dvh - 54px)); }
         dialog.history { --history-top:max(44px,var(--oneai-history-top,0px)); box-sizing:border-box;
-            width:min(510px, calc(100vw - 24px)); inset-block-start:var(--history-top); margin:0 12px 12px auto;
+            width:min(368px, calc(100vw - 24px)); inset-block-start:var(--history-top); margin:0 12px 12px auto;
             height:calc(100dvh - var(--history-top) - 12px); max-height:none; }
+        dialog.history header { padding:10px 14px; }
+        dialog.history .header-icon { width:24px; height:24px; border-radius:7px; font-size:12px; }
         header { display:flex; flex:none; align-items:center; justify-content:space-between; padding:12px 18px;
             border-bottom:1px solid var(--line); background:var(--palette-panel,color-mix(in srgb,currentColor 3%,transparent)); }
         .header-left { display:flex; align-items:center; gap:10px; min-width:0; }
@@ -188,7 +190,7 @@ interface RemovedProjectGroup {
         .theme-check { color:var(--accent); font-size:var(--oneai-size-caption); flex:none; }
 
         /* 圆角自定义下拉与内联字体输入选择器 */
-        .cselect-trigger { display:flex; align-items:center; justify-content:space-between; gap:8px;
+        .cselect-trigger { box-sizing:border-box; display:flex; align-items:center; justify-content:space-between; gap:8px;
             width:100%; height:34px; padding:0 10px; border-radius:9px; text-align:start; min-width:0; }
         .cselect-trigger[aria-expanded="true"] { border-color:var(--accent);
             box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 18%,transparent); }
