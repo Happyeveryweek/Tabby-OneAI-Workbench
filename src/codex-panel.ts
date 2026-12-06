@@ -31,8 +31,8 @@ interface DirectoryRow { id: string; name: string; directory: string; exists?: b
             color:var(--palette-fg-subtle,color-mix(in srgb,currentColor 72%,transparent)); }
         .filter-pill { font-size:var(--oneai-size-small); padding:1px 6px; border-radius:999px;
             background:color-mix(in srgb,currentColor 8%,transparent); color:var(--palette-fg-subtle,inherit); white-space:nowrap; }
-        .filter-pill.ok { color:var(--palette-success,light-dark(#096b4c,#34d399));
-            background:color-mix(in srgb,var(--palette-success,light-dark(#096b4c,#34d399)) 14%,transparent); }
+        .filter-pill.ok { color:var(--palette-success,light-dark(#34764c,#74b484));
+            background:color-mix(in srgb,var(--palette-success,light-dark(#34764c,#74b484)) 14%,transparent); }
 
         /* 统一自定义圆角下拉框 */
         .cselect-trigger { box-sizing:border-box; width:100%; height:34px; padding:0 10px; border-radius:9px; border:1px solid var(--line);
@@ -67,8 +67,8 @@ interface DirectoryRow { id: string; name: string; directory: string; exists?: b
         .cselect-opt-meta { font-size:var(--oneai-size-small); padding:1px 5px; border-radius:5px;
             background:color-mix(in srgb,currentColor 8%,transparent); color:var(--palette-fg-subtle,inherit); flex:none; }
         .cselect-opt-meta.multi { color:var(--accent); background:color-mix(in srgb,var(--accent) 13%,transparent); }
-        .cselect-opt-meta.installed { color:var(--palette-success,light-dark(#096b4c,#34d399));
-            background:color-mix(in srgb,var(--palette-success,light-dark(#096b4c,#34d399)) 14%,transparent); }
+        .cselect-opt-meta.installed { color:var(--palette-success,light-dark(#34764c,#74b484));
+            background:color-mix(in srgb,var(--palette-success,light-dark(#34764c,#74b484)) 14%,transparent); }
         .cselect-opt-check { width:14px; color:var(--accent); flex:none; text-align:center; }
 
         .directory-heading,.directory-heading > div,.row-main,.directory-detail { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
@@ -114,11 +114,11 @@ interface DirectoryRow { id: string; name: string; directory: string; exists?: b
             font-size:var(--oneai-size-small); font-weight:600; line-height:1.2; white-space:nowrap;
             color:var(--state-color); background:transparent; border:0; }
         .state-badge::before { content:''; width:5px; height:5px; border-radius:50%; background:currentColor; flex:none; }
-        .state-ok { --state-color:var(--palette-success,light-dark(#096b4c,#34d399)); }
-        .state-warn { --state-color:var(--palette-warning,light-dark(#895c06,#fbbf24)); }
+        .state-ok { --state-color:var(--palette-success,light-dark(#34764c,#74b484)); }
+        .state-warn { --state-color:var(--palette-warning,light-dark(#936925,#c9a265)); }
         .state-neutral { --state-color:var(--palette-fg-subtle,color-mix(in srgb,currentColor 70%,transparent)); }
         small { color:var(--palette-fg-subtle,color-mix(in srgb,currentColor 72%,transparent)); }
-        .error { color:var(--palette-danger,light-dark(#93283c,#ff9aa7)); margin:0; }
+        .error { color:var(--palette-danger,light-dark(#a4404f,#cc7480)); margin:0; }
     `],
     template: `
         <div>

@@ -33,12 +33,20 @@ export interface QuotaPool {
     weekly?: QuotaWindow;
 }
 
+export interface QuotaAccount {
+    email?: string;
+    plan?: string;
+    workspace?: string;
+    creditsBalance?: string;
+}
+
 export interface Quota {
     fiveHour?: QuotaWindow;
     weekly?: QuotaWindow;
     activePool?: string;
     pools?: QuotaPool[];
     authoritativePools?: boolean;
+    account?: QuotaAccount;
     updatedAt: number;
     source: 'local' | 'codex' | 'agy' | 'claude';
 }
@@ -64,6 +72,7 @@ export interface SessionDetails {
     liveUsage?: LiveUsageBreakdown;
     localUsage?: boolean;
     hasError?: boolean;
+    promptCount?: number;
     context?: { tokens?: number; window?: number; percent?: number };
 }
 
@@ -163,6 +172,26 @@ export async function localPrompts(file: string): Promise<SessionPrompt[]> {
         (event.type === 'event_msg' ? prompts : messages).push({ text, at: Number.isFinite(at) ? at : undefined });
     }
     return prompts.length ? prompts : messages;
+}
+
+async function countLocalPrompts(file: string): Promise<number> {
+    let eventPromptCount = 0;
+    let responsePromptCount = 0;
+    const reader = createReadStream(file);
+    const input = file.endsWith('.zst') && zlib.createZstdDecompress ? reader.pipe(zlib.createZstdDecompress()) : reader;
+    if (input !== reader) reader.on('error', error => input.destroy(error));
+    try {
+        for await (const raw of createInterface({ input, crlfDelay: Infinity })) {
+            if (!raw.includes('user_message') && !raw.includes('"user"')) continue;
+            const event = json(raw);
+            if (!event) continue;
+            if (!userText(event)) continue;
+            if (event.type === 'event_msg') eventPromptCount++;
+            else responsePromptCount++;
+        }
+    } catch { /* The file may have been removed or rotated. */ }
+    finally { reader.destroy(); }
+    return eventPromptCount || responsePromptCount;
 }
 
 async function readSlice(file: string, bytes: number, tail = false): Promise<string[]> {
@@ -313,7 +342,9 @@ function parseCodexPool(snapshot: Json | undefined, fallbackId = 'codex', update
         const duration = window.windowDurationMins ?? window.windowMinutes ?? window.window_minutes;
         const reset = window.resetsAt ?? window.resets_at;
         const remaining = Math.round(Math.min(100, Math.max(0, 100 - used)) * 10) / 10;
-        const value: QuotaWindow = { remaining, resetsAt: typeof reset === 'number' && reset > 0 ? reset * 1000 : undefined };
+        const rawResetsAt = typeof reset === 'number' && reset > 0 ? reset * 1000 : undefined;
+        const resetsAt = rawResetsAt && remaining === 100 && updatedAt && rawResetsAt <= updatedAt ? undefined : rawResetsAt;
+        const value: QuotaWindow = { remaining, resetsAt };
         if (duration === 300) pool.fiveHour = value;
         else if (duration === 10080) pool.weekly = value;
     }
@@ -343,9 +374,10 @@ export function mergeCodexQuotas(...candidates: (Quota | undefined)[]): Quota | 
     if (!valid.length) return undefined;
     const sorted = [...valid].sort((a, b) => a.updatedAt - b.updatedAt);
     const newest = sorted[sorted.length - 1];
+    const bestAccount = [...sorted].reverse().find(item => item.account)?.account;
     // Only replace the full pool list when a live Codex RPC snapshot explicitly carries a complete multi-pool map.
     if (newest.source === 'codex' && newest.authoritativePools && (newest.pools?.length ?? 0) > 1) {
-        return newest;
+        return bestAccount && !newest.account ? { ...newest, account: bestAccount } : newest;
     }
     const poolsById = new Map<string, { pool: QuotaPool; updatedAt: number; source: Quota['source'] }>();
     for (const candidate of sorted) {
@@ -366,11 +398,12 @@ export function mergeCodexQuotas(...candidates: (Quota | undefined)[]): Quota | 
     const entries = [...poolsById.values()];
     const primaryEntry = entries.find(item => item.pool.id === 'codex')
         ?? entries.sort((a, b) => a.pool.id.localeCompare(b.pool.id))[0];
-    return buildCodexQuota(
+    const merged = buildCodexQuota(
         entries.map(item => item.pool),
         newest.updatedAt,
         primaryEntry.source,
     );
+    return merged && bestAccount ? { ...merged, account: bestAccount } : merged;
 }
 
 export function quotaFrom(snapshot: Json | undefined, updatedAt: number, source: Quota['source']): Quota | undefined {
@@ -413,13 +446,20 @@ export async function localDetails(file: string): Promise<SessionDetails> {
         if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size && cached.ino === ino) {
             return { ...cached.detail };
         }
-        for (const text of await readSlice(file, 512 * 1024, true)) {
+        let eventPromptCount = 0;
+        let responsePromptCount = 0;
+        const sliceLimit = 512 * 1024;
+        for (const text of await readSlice(file, sliceLimit, true)) {
             const line = json(text);
             if (!line) continue;
             const at = Date.parse(line.timestamp);
             if (Number.isFinite(at)) result.updatedAt = Math.max(result.updatedAt ?? 0, at);
             const message = userText(line);
-            if (message) result.summary = clip(message);
+            if (message) {
+                result.summary = clip(message);
+                if (line.type === 'event_msg') eventPromptCount++;
+                else responsePromptCount++;
+            }
             const data = line.payload;
             if (line.type === 'turn_context') {
                 result.model = string(data?.model) || result.model;
@@ -465,6 +505,10 @@ export async function localDetails(file: string): Promise<SessionDetails> {
                 }
             }
         }
+        const countedPrompts = info.size > sliceLimit
+            ? await countLocalPrompts(file)
+            : (eventPromptCount || responsePromptCount);
+        if (countedPrompts > 0) result.promptCount = countedPrompts;
         if (poolsById.size) {
             result.quota = buildCodexQuota(
                 [...poolsById.values()].map(item => item.pool),

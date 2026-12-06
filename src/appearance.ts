@@ -12,22 +12,22 @@ const colorRoles = [
 export const palettes = [
     { id: 'catppuccin-mocha', label: 'Catppuccin Mocha', group: 'dark', mode: 'dark',
         colors: ['#181825', '#1e1e2e', '#232334', '#262638', '#222233', '#2d2d42', '#383852', '#2b2b3f', '#343854', '#36384d', '#4c4f69',
-            '#cdd6f4', '#bac2de', '#9399b2', '#6c7086', '#89b4fa', '#5878c8', '#6f8fe0', '#a6e3a1', '#f9e2af', '#f38ba8', '#cba6f7'] },
+            '#cdd6f4', '#bac2de', '#9399b2', '#6c7086', '#7ba2d4', '#5674b8', '#6a88cc', '#7db38a', '#ccb078', '#cc7e8d', '#a694cc'] },
     { id: 'tokyo-night', label: 'Tokyo Night', group: 'dark', mode: 'dark',
         colors: ['#16161e', '#1a1b26', '#1f2335', '#222638', '#1d2030', '#272c42', '#313754', '#24283b', '#2b3554', '#2e344e', '#444d73',
-            '#c0caf5', '#a9b1d6', '#828bb8', '#5d658a', '#7aa2f7', '#4d6fc4', '#6183d8', '#9ece6a', '#e0af68', '#f7768e', '#bb9af7'] },
+            '#c0caf5', '#a9b1d6', '#828bb8', '#5d658a', '#6e98cc', '#4c6cb5', '#5f80c9', '#77ad84', '#c9a568', '#c97886', '#9d8ec7'] },
     { id: 'dracula', label: 'Dracula', group: 'dark', mode: 'dark',
         colors: ['#242632', '#272936', '#2c2e3b', '#2f3241', '#2b2d3a', '#343746', '#3e4154', '#333545', '#423c58', '#3d4052', '#575273',
-            '#f0f0f5', '#c8cad8', '#979bb0', '#73778c', '#a992d6', '#6e5d9e', '#7f6db2', '#50d28c', '#e5c07b', '#e86f7c', '#b49be0'] },
+            '#f0f0f5', '#c8cad8', '#979bb0', '#73778c', '#749dc9', '#675b96', '#786ca8', '#70ae86', '#c9ac74', '#c97680', '#9f8ec4'] },
     { id: 'nord', label: 'Nord', group: 'dark', mode: 'dark',
         colors: ['#272c36', '#2e3440', '#343b49', '#38404f', '#333a47', '#3f4758', '#4b5569', '#3a4252', '#3c4d63', '#434c5e', '#57637a',
-            '#eceff4', '#d8dee9', '#a5b0c2', '#7e889b', '#88c0d0', '#5e81ac', '#7295bf', '#a3be8c', '#ebcb8b', '#d77882', '#b48ead'] },
+            '#eceff4', '#d8dee9', '#a5b0c2', '#7e889b', '#7ba4bd', '#5a7da6', '#6d90ba', '#84ab83', '#ccb17c', '#c27a82', '#9e88a6'] },
     { id: 'rose-pine', label: 'Rosé Pine', group: 'dark', mode: 'dark',
         colors: ['#151320', '#191724', '#1f1d2e', '#242136', '#1d1b2b', '#2a263e', '#35304d', '#26233a', '#382e47', '#34304a', '#50486c',
-            '#e0def4', '#c4c1de', '#908caa', '#6e6a86', '#ebbcba', '#9e6b7c', '#b37d8f', '#9ccfd8', '#f6c177', '#eb6f92', '#c4a7e7'] },
+            '#e0def4', '#c4c1de', '#908caa', '#6e6a86', '#7fa1bf', '#956a7a', '#a87c8c', '#7caca6', '#cca672', '#c47a8c', '#a693c2'] },
     { id: 'kanagawa-wave', label: 'Kanagawa Wave', group: 'dark', mode: 'dark',
         colors: ['#181820', '#1f1f28', '#252530', '#2a2a37', '#23232e', '#313140', '#3c3c4f', '#2c2c3a', '#363a52', '#39394b', '#54546d',
-            '#dcd7ba', '#c8c093', '#9a9684', '#727169', '#7e9cd8', '#546c9e', '#6781b5', '#98bb6c', '#e6c384', '#e46876', '#957fb8'] },
+            '#dcd7ba', '#c8c093', '#9a9684', '#727169', '#7494bd', '#526a99', '#647db0', '#80a678', '#c9ae76', '#c2747d', '#9180ad'] },
 ] as const;
 
 export type AppearanceTheme = typeof palettes[number]['id'] | 'tabby';
@@ -52,7 +52,7 @@ export const paletteStyles = palettes.map(({ id, mode, colors }) => `
         --oneai-icon:${mode === 'dark' ? 'invert(1)' : 'none'};
         ${colorRoles.map((role, index) => `--palette-${role}:${colors[index]};`).join(' ')}
     }
-    app-root[data-oneai-theme="${id}"] tab-header { --oneai-tab-green:${colors[colorRoles.indexOf('success')]}; }`).join('\n');
+    app-root[data-oneai-theme="${id}"] tab-header { --oneai-tab-running:${colors[colorRoles.indexOf('accent')]}; --oneai-tab-green:${colors[colorRoles.indexOf('success')]}; }`).join('\n');
 
 function storedValue(key: string): string {
     try { return localStorage.getItem(key) ?? ''; }

@@ -90,6 +90,8 @@ export class CodexService {
     private readonly nativeHistoryPending = new Map<string, Promise<CodexSession[]>>();
     private cacheGen = 0;
     private readonly accountQuota = new Map<string, { checked: number; quota?: Quota }>();
+    private readonly accountProfile = new Map<string, { checked: number; info?: Quota['account'] }>();
+    private readonly accountProfilePending = new Map<string, Promise<Quota['account'] | undefined>>();
     private readonly autoRefreshState = new Map<string, { at: number; failures: number }>();
     private readonly serverUsage = new Map<string, number>();
     private readonly serverSummary = new Map<string, { time: number; value: SessionDetails }>();
@@ -270,13 +272,70 @@ export class CodexService {
         return detail;
     }
 
+    private extractAccountInfo(accountReply: Reply | undefined, limitsReply?: Reply): Quota['account'] | undefined {
+        const acct = accountReply?.account;
+        const email = typeof acct?.email === 'string' && acct.email.trim() ? acct.email.trim().slice(0, 120) : undefined;
+        const rawPlan = typeof acct?.planType === 'string' && acct.planType.trim()
+            ? acct.planType.trim()
+            : (typeof limitsReply?.rateLimits?.planType === 'string' && limitsReply.rateLimits.planType.trim()
+                ? limitsReply.rateLimits.planType.trim()
+                : undefined);
+        const plan = rawPlan ? (rawPlan.charAt(0).toUpperCase() + rawPlan.slice(1)).slice(0, 32) : undefined;
+        const workspace = typeof acct?.workspaceName === 'string' && acct.workspaceName.trim() ? acct.workspaceName.trim().slice(0, 80) : undefined;
+        const credits = limitsReply?.rateLimits?.credits;
+        const creditsBalance = credits?.hasCredits
+            ? (credits.unlimited ? 'Unlimited' : (typeof credits.balance === 'string' || typeof credits.balance === 'number' ? String(credits.balance).trim() : undefined))
+            : undefined;
+        if (!email && !plan && !workspace && !creditsBalance) return undefined;
+        return {
+            ...(email ? { email } : {}),
+            ...(plan ? { plan } : {}),
+            ...(workspace ? { workspace } : {}),
+            ...(creditsBalance ? { creditsBalance } : {}),
+        };
+    }
+
+    private ensureAccountProfile(scope: CodexScope): Promise<Quota['account'] | undefined> {
+        const cached = this.accountProfile.get(scope.key);
+        if (cached && Date.now() - cached.checked < 600_000) return Promise.resolve(cached.info);
+        let pending = this.accountProfilePending.get(scope.key);
+        if (!pending) {
+            pending = codexRead<Reply>(scope.directory, scope.distro, [
+                { method: 'account/read', params: { refreshToken: false } },
+            ]).then(([acct]) => {
+                const info = this.extractAccountInfo(acct);
+                this.accountProfile.set(scope.key, { checked: Date.now(), info });
+                if (info) {
+                    const cachedQuota = this.accountQuota.get(scope.key);
+                    if (cachedQuota?.quota && !cachedQuota.quota.account) {
+                        cachedQuota.quota = { ...cachedQuota.quota, account: info };
+                    }
+                }
+                return info;
+            }).catch(() => {
+                this.accountProfile.set(scope.key, { checked: Date.now(), info: cached?.info });
+                return cached?.info;
+            }).finally(() => {
+                if (this.accountProfilePending.get(scope.key) === pending) {
+                    this.accountProfilePending.delete(scope.key);
+                }
+            });
+            this.accountProfilePending.set(scope.key, pending);
+        }
+        return pending;
+    }
+
     async refresh(scope: CodexScope, sessionId?: string): Promise<boolean> {
-        const [limits, usage] = await codexRead<Reply>(scope.directory, scope.distro, [
+        const [limits, acct, usage] = await codexRead<Reply>(scope.directory, scope.distro, [
             { method: 'account/rateLimits/read' },
+            { method: 'account/read', params: { refreshToken: false } },
             ...(sessionId ? [{ method: 'account/usage/read', params: { threadId: sessionId } }] : []),
         ]);
-        const refreshed = quotasFromLimits(limits, Date.now(), 'codex')
+        const accountInfo = this.extractAccountInfo(acct, limits) ?? this.accountProfile.get(scope.key)?.info;
+        if (accountInfo) this.accountProfile.set(scope.key, { checked: Date.now(), info: accountInfo });
+        const rawRefreshed = quotasFromLimits(limits, Date.now(), 'codex')
             ?? quotaFrom(limits?.rateLimitsByLimitId?.codex ?? limits?.rateLimits, Date.now(), 'codex');
+        const refreshed = rawRefreshed && accountInfo ? { ...rawRefreshed, account: accountInfo } : rawRefreshed;
         if (refreshed) {
             const merged = mergeCodexQuotas(this.accountQuota.get(scope.key)?.quota, refreshed);
             this.accountQuota.set(scope.key, { checked: Date.now(), quota: merged });
@@ -313,9 +372,12 @@ export class CodexService {
     private isQuotaStale(quota?: Quota): boolean {
         if (!quota) return false;
         const now = Date.now();
-        const fiveStale = Boolean(quota.fiveHour?.resetsAt && quota.fiveHour.resetsAt <= now);
-        const weekStale = Boolean(quota.weekly?.resetsAt && quota.weekly.resetsAt <= now);
-        return fiveStale || weekStale;
+        const checkStale = (win: Quota['fiveHour'], spanMs: number) => {
+            if (!win) return false;
+            if (win.remaining === 100 && quota.updatedAt + spanMs > now) return false;
+            return Boolean(win.resetsAt && win.resetsAt <= now);
+        };
+        return checkStale(quota.fiveHour, 5 * 3600000) || checkStale(quota.weekly, 168 * 3600000);
     }
 
     private async quota(scope: CodexScope, sessionQuota?: Quota, allowAutoRefresh = false): Promise<Quota | undefined> {
@@ -347,6 +409,14 @@ export class CodexService {
             if (!prev || now - prev.at >= waitMs) {
                 this.autoRefreshState.set(scope.key, { at: now, failures: (prev?.failures ?? 0) + 1 });
                 void this.refresh(scope).catch(() => undefined);
+            }
+        }
+        if (quota && !quota.account) {
+            const profile = this.accountProfile.get(scope.key);
+            if (profile?.info) {
+                quota = { ...quota, account: profile.info };
+            } else if (allowAutoRefresh && !profile) {
+                void this.ensureAccountProfile(scope).catch(() => undefined);
             }
         }
         return quota;

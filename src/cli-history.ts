@@ -291,6 +291,14 @@ interface DetailParseState {
     explicitEffort?: string;
     explicitContext?: SessionDetails['context'];
     hasError?: boolean;
+    promptCount: number;
+}
+
+export interface DiscoveredWorkspace {
+    directory: string;
+    cli: CliSession['executable'];
+    count: number;
+    updatedAt: number;
 }
 
 interface DetailStreamState extends DetailParseState {
@@ -309,6 +317,7 @@ function buildDetailSnapshot(state: DetailParseState): SessionDetails {
     if (state.explicitModel) detail.model = state.explicitModel;
     if (state.explicitEffort !== undefined) detail.effort = state.explicitEffort;
     if (state.hasError !== undefined) detail.hasError = state.hasError;
+    if (state.promptCount > 0) detail.promptCount = state.promptCount;
     if (state.totalTokens > 0) {
         if (!detail.model && state.lastEntryModel && state.lastEntryModel !== '未知模型') {
             detail.model = state.lastEntryModel;
@@ -330,7 +339,7 @@ export class CliHistory {
     private readonly detailStreamCache = new Map<string, DetailStreamState>();
     private readonly sessionFileCache = new Map<string, { mtime: number; session: CliSession | null }>();
     private readonly agyMetaCache = new Map<string, { mtimeMs: number; size: number; meta: any }>();
-    private readonly agyHistoryCache = new Map<string, { mtime: number; size: number; items: Map<string, { cwd: string; title: string; updatedAt: number }> }>();
+    private readonly agyHistoryCache = new Map<string, { mtime: number; size: number; items: Map<string, { cwd: string; title: string; updatedAt: number; promptCount: number }> }>();
     private readonly agyDbCache = new Map<string, { sig: string; rows: AgySummaryRow[] }>();
     private readonly agyDbPending = new Map<string, Promise<AgySummaryRow[]>>();
     private readonly openCodeListCache = new Map<string, { time: number; rows: CliSession[] }>();
@@ -348,6 +357,229 @@ export class CliHistory {
         this.agyDbPending.clear();
         this.openCodeListCache.clear();
         this.openCodeListPending.clear();
+    }
+
+    async discoverWorkspaces(distro?: string): Promise<DiscoveredWorkspace[]> {
+        const normalizeDir = (value: string): string => {
+            const raw = value.trim();
+            if (!raw) return '';
+            if (distro) {
+                if (!posix.isAbsolute(raw)) return '';
+                const norm = posix.normalize(raw.replace(/\\/g, '/')).replace(/\/+$/, '');
+                return !norm || norm === '/' ? '' : norm;
+            }
+            if (!/^[a-zA-Z]:[\\/]/.test(raw)) return '';
+            const norm = win32.normalize(raw.replace(/\//g, '\\'));
+            if (/^[a-zA-Z]:\\$/.test(norm)) return '';
+            return norm.replace(/\\+$/, '');
+        };
+        const map = new Map<string, DiscoveredWorkspace>();
+        const record = (cli: CliSession['executable'], rawDir: string, count: number, updatedAt: number) => {
+            const directory = normalizeDir(rawDir);
+            if (!directory || count <= 0) return;
+            const key = `${cli}|${distro ? directory : directory.toLowerCase()}`;
+            const prev = map.get(key);
+            if (prev) {
+                prev.count += count;
+                prev.updatedAt = Math.max(prev.updatedAt, updatedAt);
+            } else {
+                map.set(key, { directory, cli, count, updatedAt });
+            }
+        };
+
+        const homesPromise = this.directories.homes(distro).catch(() => undefined);
+
+        const scanAgy = async () => {
+            const homes = await homesPromise;
+            if (!homes) return;
+            const readable = await localReadPath(homes.agy, distro);
+            const [meta, dbRows, historyMap] = await Promise.all([
+                this.readAgyMetadata(win32.join(readable, 'cache', 'conversation_metadata.json')).catch(() => undefined),
+                this.readAgySummariesDb(homes.agy, readable, distro).catch(() => [] as AgySummaryRow[]),
+                this.readAgyHistoryMap(win32.join(readable, 'history.jsonl'), distro).catch(() => undefined),
+            ]);
+            const blockedIds = new Set<string>();
+            const seen = new Map<string, { dirs: Set<string>; updatedAt: number }>();
+            for (const [id, entry] of Object.entries(meta?.conversations ?? {}) as [string, any][]) {
+                const summary = entry?.summary;
+                if (!isId(id) || !summary) continue;
+                if (entry.is_internal || summary.Internal || summary.Cloud) {
+                    blockedIds.add(id);
+                    continue;
+                }
+                const title = clip(summary.Title) || clip(summary.Preview);
+                if (!title && typeof summary.NumSteps === 'number' && summary.NumSteps <= 0) {
+                    blockedIds.add(id);
+                    continue;
+                }
+                const dirs = new Set<string>();
+                for (const uri of Array.isArray(summary.WorkspaceURIs) ? summary.WorkspaceURIs : []) {
+                    const dir = normalizeDir(pathFromWorkspace(uri, distro));
+                    if (dir) dirs.add(dir);
+                }
+                if (dirs.size) {
+                    seen.set(id, { dirs, updatedAt: when(summary.UpdatedAt) ?? when(entry.last_modified_time) ?? 0 });
+                }
+            }
+            for (const row of dbRows) {
+                if (blockedIds.has(row.id)) continue;
+                if (row.parentId || (row.nestingDepth ?? 0) > 0) {
+                    blockedIds.add(row.id);
+                    seen.delete(row.id);
+                    continue;
+                }
+                if (!row.title && !row.preview && row.stepCount <= 0) {
+                    blockedIds.add(row.id);
+                    continue;
+                }
+                const existing = seen.get(row.id);
+                if (existing) {
+                    existing.updatedAt = Math.max(existing.updatedAt, row.updatedAt);
+                    continue;
+                }
+                const dirs = new Set<string>();
+                for (const uri of row.workspaceUris) {
+                    const dir = normalizeDir(pathFromWorkspace(uri, distro));
+                    if (dir) dirs.add(dir);
+                }
+                if (dirs.size) seen.set(row.id, { dirs, updatedAt: row.updatedAt });
+            }
+            for (const [id, item] of historyMap?.items ?? []) {
+                if (blockedIds.has(id)) continue;
+                const existing = seen.get(id);
+                if (existing) {
+                    existing.updatedAt = Math.max(existing.updatedAt, item.updatedAt);
+                    continue;
+                }
+                const dir = normalizeDir(item.cwd);
+                if (dir && item.title) seen.set(id, { dirs: new Set([dir]), updatedAt: item.updatedAt });
+            }
+            for (const item of seen.values()) {
+                for (const dir of item.dirs) record('agy', dir, 1, item.updatedAt);
+            }
+        };
+
+        const scanGrok = async () => {
+            const homes = await homesPromise;
+            if (!homes) return;
+            const path = distro ? posix : win32;
+            const root = await localReadPath(path.join(homes.grok, 'sessions'), distro);
+            for (const folder of await children(root)) {
+                if (!folder.isDirectory()) continue;
+                const groupDir = win32.join(root, folder.name);
+                let groupCwd = '';
+                try { groupCwd = decodeURIComponent(folder.name); } catch { /* Hash fallback uses .cwd */ }
+                if (!groupCwd || (!groupCwd.startsWith('/') && !/^[a-z]:/i.test(groupCwd))) {
+                    groupCwd = (await readFile(win32.join(groupDir, '.cwd'), 'utf8').catch(() => '')).trim();
+                }
+                if (!groupCwd) continue;
+                const entries = (await children(groupDir)).filter(entry => entry.isDirectory() && isId(entry.name));
+                if (!entries.length) continue;
+                const info = await stat(groupDir).catch(() => undefined);
+                record('grok', groupCwd, entries.length, info?.mtimeMs ?? 0);
+            }
+        };
+
+        const scanKimi = async () => {
+            const scopes = await this.directories.scopes('kimi', distro).catch(() => []);
+            for (const scope of scopes) {
+                const readable = await localReadPath(scope.directory, distro).catch(() => '');
+                if (!readable) continue;
+                const seenIds = new Set<string>();
+                for await (const item of jsonLines(win32.join(readable, 'session_index.jsonl'))) {
+                    if (!isId(item.sessionId) || typeof item.workDir !== 'string' || seenIds.has(item.sessionId)) continue;
+                    seenIds.add(item.sessionId);
+                    record('kimi', item.workDir, 1, when(item.updatedAt) ?? 0);
+                }
+                const meta = await readJson(win32.join(readable, 'kimi.json'));
+                for (const entry of Array.isArray(meta?.work_dirs) ? meta.work_dirs : []) {
+                    const cwd = entry?.path;
+                    if (typeof cwd !== 'string') continue;
+                    const hash = createHash('md5').update(cwd).digest('hex');
+                    const dir = win32.join(readable, 'sessions', hash);
+                    const sub = (await children(dir)).filter(s => s.isDirectory() && isId(s.name) && !seenIds.has(s.name));
+                    if (!sub.length) continue;
+                    const info = await stat(dir).catch(() => undefined);
+                    record('kimi', cwd, sub.length, info?.mtimeMs ?? 0);
+                }
+            }
+        };
+
+        const scanPi = async () => {
+            const scopes = await this.directories.scopes('pi', distro).catch(() => []);
+            const path = distro ? posix : win32;
+            for (const scope of scopes) {
+                const readable = await localReadPath(path.join(scope.directory, 'sessions'), distro).catch(() => '');
+                if (!readable) continue;
+                const folders = (await children(readable)).filter(f => f.isDirectory()).slice(0, 40);
+                for (const folder of folders) {
+                    const localDir = win32.join(readable, folder.name);
+                    const files = (await children(localDir)).filter(f => f.isFile() && f.name.endsWith('.jsonl'));
+                    if (!files.length) continue;
+                    let cwd = '';
+                    let updatedAt = 0;
+                    for (const file of files.slice(0, 3)) {
+                        const localFile = win32.join(localDir, file.name);
+                        const info = await stat(localFile).catch(() => undefined);
+                        if (info) updatedAt = Math.max(updatedAt, info.mtimeMs);
+                        if (!cwd) {
+                            const cached = this.sessionFileCache.get(localFile);
+                            if (cached?.session?.cwd) {
+                                cwd = cached.session.cwd;
+                            } else {
+                                const lines = await sample(localFile).catch(() => []);
+                                const meta = lines[0] ? json(lines[0]) : undefined;
+                                if (meta?.type === 'session' && typeof meta.cwd === 'string') cwd = meta.cwd;
+                            }
+                        }
+                    }
+                    if (cwd) record('pi', cwd, files.length, updatedAt);
+                }
+            }
+        };
+
+        const scanClaude = async () => {
+            const scopes = await this.directories.scopes('claude', distro).catch(() => []);
+            const path = distro ? posix : win32;
+            for (const scope of scopes) {
+                const root = await localReadPath(path.join(scope.directory, 'projects'), distro).catch(() => '');
+                if (!root) continue;
+                const folders = (await children(root)).filter(f => f.isDirectory()).slice(0, 40);
+                for (const folder of folders) {
+                    const dir = win32.join(root, folder.name);
+                    const files = (await children(dir)).filter(f => f.isFile() && f.name.endsWith('.jsonl') && sessionIdPattern.test(f.name.slice(0, -6)));
+                    if (!files.length) continue;
+                    let cwd = '';
+                    let updatedAt = 0;
+                    for (const file of files.slice(0, 3)) {
+                        const localFile = win32.join(dir, file.name);
+                        const info = await stat(localFile).catch(() => undefined);
+                        if (info) updatedAt = Math.max(updatedAt, info.mtimeMs);
+                        if (!cwd) {
+                            const cached = this.sessionFileCache.get(localFile);
+                            if (cached?.session?.cwd) {
+                                cwd = cached.session.cwd;
+                            } else {
+                                const id = file.name.slice(0, -6);
+                                const rows = (await sample(localFile).catch(() => [])).map(json);
+                                const found = rows.find(row => row?.sessionId === id && typeof row.cwd === 'string' && !row.isSidechain)?.cwd;
+                                if (found) cwd = found;
+                            }
+                        }
+                    }
+                    if (cwd) record('claude', cwd, files.length, updatedAt);
+                }
+            }
+        };
+
+        await Promise.all([
+            scanAgy().catch(() => undefined),
+            scanGrok().catch(() => undefined),
+            scanKimi().catch(() => undefined),
+            scanPi().catch(() => undefined),
+            scanClaude().catch(() => undefined),
+        ]);
+        return [...map.values()];
     }
 
     async list(project: Project, limit: number, available: (name: string) => Promise<boolean>): Promise<CliSession[]> {
@@ -429,7 +661,51 @@ export class CliHistory {
         if (executable === 'grok' || executable === 'opencode' || executable === 'copilot') {
             return (await this.readUsage(session))?.detail;
         }
-        return this.readDetailStream(session);
+        const detail = await this.readDetailStream(session);
+        if (executable === 'agy') {
+            const promptCount = await this.agyPromptCount(session).catch(() => 0);
+            if (promptCount > 0) {
+                return { ...(detail ?? {}), promptCount };
+            }
+        }
+        return detail;
+    }
+
+    private async agyPromptCount(session: CliSession): Promise<number> {
+        const file = session.promptFile;
+        if (!file) return 0;
+        const inferredDistro = session.distro ?? /^\\\\wsl(?:\.localhost|\$)\\([^\\]+)/i.exec(file)?.[1];
+        const historyMap = await this.readAgyHistoryMap(file, inferredDistro);
+        return historyMap?.items.get(session.id)?.promptCount ?? 0;
+    }
+
+    private async readAgyHistoryMap(file: string, distro?: string) {
+        const info = await stat(file).catch(() => undefined);
+        if (!info) return undefined;
+        let historyMap = this.agyHistoryCache.get(file);
+        if (!historyMap || historyMap.mtime !== info.mtimeMs || historyMap.size !== info.size) {
+            const items = new Map<string, { cwd: string; title: string; updatedAt: number; promptCount: number }>();
+            for await (const item of jsonLines(file)) {
+                const id = item.conversationId;
+                if (!isId(id)) continue;
+                const updatedAt = when(item.timestamp) ?? 0;
+                const rawDisplay = messageText(item.display);
+                const display = clip(item.display);
+                const cwd = pathFromWorkspace(item.workspace, distro);
+                const prev = items.get(id);
+                if (prev) {
+                    prev.updatedAt = Math.max(prev.updatedAt, updatedAt);
+                    if (!prev.cwd && cwd) prev.cwd = cwd;
+                    if (rawDisplay) prev.promptCount++;
+                    if ((!prev.title || prev.title.startsWith('/')) && display && !display.startsWith('/')) prev.title = display;
+                } else {
+                    items.set(id, { cwd, title: display, updatedAt, promptCount: rawDisplay ? 1 : 0 });
+                }
+            }
+            historyMap = { mtime: info.mtimeMs, size: info.size, items };
+            lruSet(this.agyHistoryCache, file, historyMap, 32);
+        }
+        return historyMap;
     }
 
     private resolveStreamFile(session: CliSession): string | undefined {
@@ -465,6 +741,7 @@ export class CliHistory {
                 state.explicitEffort = lvl && lvl !== 'off' ? lvl : undefined;
             } else if (item.type === 'message' && message?.role === 'user') {
                 state.hasError = false;
+                if (messageText(message.content)) state.promptCount++;
             } else if (item.type === 'message' && message?.role === 'assistant') {
                 if (message.stopReason === 'aborted' || isAbortMessage(message.errorMessage)) {
                     state.hasError = false;
@@ -490,6 +767,7 @@ export class CliHistory {
         } else if (executable === 'claude') {
             if (item.type === 'user' && !item.isMeta) {
                 state.hasError = false;
+                if (messageText(message?.content)) state.promptCount++;
             } else if (item.type === 'system' && item.subtype === 'api_error') {
                 state.hasError = true;
             } else if (item.type === 'assistant' && !item.isSidechain) {
@@ -511,6 +789,9 @@ export class CliHistory {
                 }
             }
         } else if (executable === 'kimi') {
+            if (item.message?.type === 'TurnBegin' || (item.role === 'user' && Boolean(messageText(item.content)))) {
+                state.promptCount++;
+            }
             if (item.type === 'llm.request' || item.type === 'turn.cancel' || item.type === 'turn.cancelled' || item.type === 'turn.aborted' || item.type === 'turn.interrupted') {
                 state.hasError = false;
                 if (typeof item.model === 'string') state.explicitModel = clip(item.model) || state.explicitModel;
@@ -636,6 +917,7 @@ export class CliHistory {
                 explicitEffort: cached.explicitEffort,
                 explicitContext: cached.explicitContext ? { ...cached.explicitContext } : undefined,
                 hasError: cached.hasError,
+                promptCount: cached.promptCount,
                 fullReparseAt: cached.fullReparseAt,
                 snapshot: cached.snapshot,
             }
@@ -656,6 +938,7 @@ export class CliHistory {
                 explicitEffort: undefined,
                 explicitContext: undefined,
                 hasError: undefined,
+                promptCount: 0,
                 fullReparseAt: now,
                 snapshot: {},
             };
@@ -727,6 +1010,7 @@ export class CliHistory {
                     explicitEffort: state.explicitEffort,
                     explicitContext: state.explicitContext ? { ...state.explicitContext } : undefined,
                     hasError: state.hasError,
+                    promptCount: state.promptCount,
                 };
                 this.applyDetailItem(executable, tailRecord, tempState);
                 snapshotState = tempState;
@@ -909,7 +1193,7 @@ export class CliHistory {
             const percent = window ? Math.min(100, Math.max(0, (lastContextTokens / window) * 100)) : undefined;
             detail.context = { tokens: lastContextTokens, window, percent };
         }
-        lruSet(this.usageCache, cacheKey, result, 64);
+        lruSet(this.usageCache, cacheKey, result, 512);
         return result;
     }
 
@@ -1077,27 +1361,7 @@ export class CliHistory {
                 updatedAt: row.updatedAt,
             });
         }
-        const info = await stat(file).catch(() => undefined);
-        let historyMap = info ? this.agyHistoryCache.get(file) : undefined;
-        if (info && (!historyMap || historyMap.mtime !== info.mtimeMs || historyMap.size !== info.size)) {
-            const items = new Map<string, { cwd: string; title: string; updatedAt: number }>();
-            for await (const item of jsonLines(file)) {
-                const id = item.conversationId;
-                if (!isId(id)) continue;
-                const updatedAt = when(item.timestamp) ?? 0;
-                const display = clip(item.display);
-                const prev = items.get(id);
-                if (prev) {
-                    prev.updatedAt = Math.max(prev.updatedAt, updatedAt);
-                    if (prev.title.startsWith('/') && display && !display.startsWith('/')) prev.title = display;
-                } else {
-                    const cwd = pathFromWorkspace(item.workspace, project.distro);
-                    if (cwd && display) items.set(id, { cwd, title: display, updatedAt });
-                }
-            }
-            historyMap = { mtime: info.mtimeMs, size: info.size, items };
-            lruSet(this.agyHistoryCache, file, historyMap, 32);
-        }
+        const historyMap = await this.readAgyHistoryMap(file, project.distro);
         for (const [id, item] of historyMap?.items ?? []) {
             const existing = sessions.get(id);
             if (existing) {
@@ -1108,7 +1372,7 @@ export class CliHistory {
                 continue;
             }
             if (meta?.conversations?.[id] || blockedIds.has(id) || knownOtherWorkspaceIds.has(id)) continue;
-            if (!withinProject(item.cwd, project.directory, project.distro) || !item.title) continue;
+            if (!item.cwd || !withinProject(item.cwd, project.directory, project.distro) || !item.title) continue;
             sessions.set(id, { id, cwd: item.cwd, title: item.title, executable: 'agy', args: ['--conversation', id], promptFile: file,
                 wireFile: transcriptFor(id), updatedAt: item.updatedAt });
         }
@@ -1275,7 +1539,10 @@ export class CliHistory {
             const info = data.info;
             const entries: UsageEntry[] = [];
             let lastTurnTokens = 0;
+            let promptCount = 0;
             for (const msg of Array.isArray(data.messages) ? data.messages : []) {
+                const isUser = msg?.type === 'user' || msg?.role === 'user' || msg?.info?.role === 'user';
+                if (isUser && messageText(msg.text ?? msg.content ?? msg.parts)) promptCount++;
                 const isAssistant = msg?.type === 'assistant' || msg?.role === 'assistant' || msg?.info?.role === 'assistant';
                 const tok = msg?.tokens ?? msg?.info?.tokens;
                 if (!isAssistant || !tok) continue;
@@ -1311,6 +1578,7 @@ export class CliHistory {
                 model: model === 'opencode' ? undefined : model,
                 effort,
                 tokens: totalTokens,
+                promptCount: promptCount || undefined,
                 hasError: (info?.outcome === 'failed' || info?.outcome === 'error')
                     && !isAbortMessage(info?.error?.name ?? info?.error?.message),
             };
@@ -1320,7 +1588,7 @@ export class CliHistory {
                 detail.context = { tokens: lastTurnTokens, window, percent };
             }
             const result = { mtime: session.updatedAt, size: Date.now(), entries: entries.sort((a, b) => a.date - b.date), detail };
-            lruSet(this.usageCache, cacheKey, result, 64);
+            lruSet(this.usageCache, cacheKey, result, 512);
             return result;
         } catch {
             return cached;
@@ -1427,10 +1695,14 @@ export class CliHistory {
             const date = when(data.updatedAt) ?? session.updatedAt;
             addModelUsage(date, data.session.modelUsage, data.session);
         }
+        const grokPromptCount = Array.isArray(data?.turns) && data.turns.length
+            ? data.turns.length
+            : (typeof summary?.num_turns === 'number' && summary.num_turns > 0 ? summary.num_turns : undefined);
         const detail: SessionDetails = {
             model: clip(summary?.current_model_id ?? data?.session?.primaryModelId ?? signals?.primaryModelId) || undefined,
             effort: clip(summary?.reasoning_effort) || undefined,
             tokens: entries.length ? entries.reduce((sum, item) => sum + item.input + item.cached + item.output, 0) : undefined,
+            promptCount: grokPromptCount,
             hasError: summary?.status === 'cancelled' || summary?.status === 'aborted'
                 ? false
                 : Boolean(summary?.status === 'error' || (summary?.last_error && !isAbortMessage(summary.last_error)) || signals?.hasError),
@@ -1448,7 +1720,7 @@ export class CliHistory {
             detail.context = { percent: ctxPct, tokens: ctxTokens, window: ctxWindow };
         }
         const result = { mtime, size, entries: entries.sort((a, b) => a.date - b.date), detail };
-        lruSet(this.usageCache, cacheKey, result, 64);
+        lruSet(this.usageCache, cacheKey, result, 512);
         return result;
     }
 
@@ -1536,6 +1808,7 @@ export class CliHistory {
         const fallbackEntries: UsageEntry[] = [];
         const detail: SessionDetails = {};
         let lastTurnTokens = 0;
+        let promptCount = 0;
         let lastUsageInfo: { tokens?: number; window?: number; percent?: number } | undefined;
 
         for await (const item of jsonLines(file)) {
@@ -1549,6 +1822,7 @@ export class CliHistory {
                 if (next) detail.model = next;
             } else if (item.type === 'user.message' || item.type === 'assistant.turn_start') {
                 detail.hasError = false;
+                if (item.type === 'user.message' && messageText(data?.content ?? data?.prompt ?? item.content)) promptCount++;
             } else if (item.type === 'session.error' || item.type === 'error') {
                 detail.hasError = !(data?.errorType === 'abort' || data?.errorType === 'cancelled' || isAbortMessage(data?.message));
             } else if (item.type === 'session.usage_info' && data) {
@@ -1598,6 +1872,7 @@ export class CliHistory {
             if (lastModel && lastModel !== 'copilot') detail.model = lastModel;
         }
         detail.tokens = finalEntries.length ? finalEntries.reduce((sum, item) => sum + item.input + item.cached + item.output, 0) : undefined;
+        if (promptCount > 0) detail.promptCount = promptCount;
         if (lastUsageInfo) {
             detail.context = lastUsageInfo;
         } else if (lastTurnTokens > 0) {
@@ -1606,7 +1881,7 @@ export class CliHistory {
             detail.context = { tokens: lastTurnTokens, window, percent };
         }
         const result = { mtime: info.mtimeMs, size: info.size, entries: finalEntries, detail };
-        lruSet(this.usageCache, file, result, 64);
+        lruSet(this.usageCache, file, result, 512);
         return result;
     }
 }

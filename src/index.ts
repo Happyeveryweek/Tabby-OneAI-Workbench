@@ -102,7 +102,7 @@ class WorkbenchLayout implements OnDestroy {
                 width:8px; height:11px; display:inline-grid;
                 grid-template-columns:repeat(2,2px); grid-template-rows:repeat(4,2px);
                 gap:1px 1.5px; align-content:center; justify-content:center; flex:none;
-                color:var(--oneai-tab-green,light-dark(#146c43,#34d399));
+                color:var(--oneai-tab-running,light-dark(#2e6d99,#6ea5ce));
             }
             app-root tab-header .oneai-tab-spinner i {
                 display:block; width:2px; height:2px; border-radius:.4px;
@@ -127,11 +127,11 @@ class WorkbenchLayout implements OnDestroy {
                 0%, 100% { opacity:.5; }
                 50% { opacity:1; }
             }
-            app-root tab-header:has(img.oneai-cli) > .colorbar:is([style*="32, 183, 130" i], [style*="#20b782" i]) {
-                background:#20b782!important; animation:oneai-tab-breath-green 2.6s ease-in-out infinite;
+            app-root tab-header:has(img.oneai-cli) > .colorbar:is([style*="102, 153, 196" i], [style*="#6699c4" i]) {
+                background:var(--oneai-tab-running,#6699c4)!important; animation:oneai-tab-breath-green 2.6s ease-in-out infinite;
             }
-            app-root tab-header:has(img.oneai-cli) > .colorbar:is([style*="207, 146, 12" i], [style*="#cf920c" i]) {
-                background:#d99b18!important; animation:oneai-tab-breath-amber 2.8s ease-in-out infinite;
+            app-root tab-header:has(img.oneai-cli) > .colorbar:is([style*="184, 148, 88" i], [style*="#b89458" i]) {
+                background:#b89458!important; animation:oneai-tab-breath-amber 2.8s ease-in-out infinite;
             }
             html.oneai-window-hidden app-root tab-header > .colorbar,
             html.oneai-window-hidden app-root tab-header .oneai-tab-spinner i,

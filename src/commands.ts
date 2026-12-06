@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { win32, posix } from 'node:path';
@@ -170,12 +171,101 @@ export async function detectAvailableCli(distro: string | undefined, executables
     return executables.filter(name => matches.has(probe + name));
 }
 
+export interface GitStatus {
+    branch: string;
+    changed: number;
+    added: number;
+    deleted: number;
+    ahead: number;
+    behind: number;
+}
+
+export function parseGitPorcelain(output: string): Pick<GitStatus, 'branch' | 'changed' | 'ahead' | 'behind'> {
+    const lines = output.split(/\r?\n/);
+    let branch = '';
+    let ahead = 0;
+    let behind = 0;
+    let changed = 0;
+    for (const line of lines) {
+        if (!line) continue;
+        if (line.startsWith('## ')) {
+            const header = line.slice(3).trim();
+            const bracket = header.match(/\[([^\]]+)\]\s*$/);
+            if (bracket) {
+                const a = bracket[1].match(/\bahead\s+(\d+)/i);
+                const b = bracket[1].match(/\bbehind\s+(\d+)/i);
+                if (a) ahead = Number(a[1]) || 0;
+                if (b) behind = Number(b[1]) || 0;
+            }
+            const clean = header.replace(/\s*\[[^\]]+\]\s*$/, '').trim();
+            const unborn = clean.match(/^(?:No commits yet on|Initial commit on)\s+(.+)$/i);
+            if (unborn) {
+                branch = unborn[1].trim();
+            } else if (/^HEAD\s*\(no branch\)/i.test(clean)) {
+                branch = 'HEAD';
+            } else {
+                branch = clean.split('...')[0].trim();
+            }
+            continue;
+        }
+        if (line.length >= 3) changed++;
+    }
+    return { branch, changed, ahead, behind };
+}
+
+export function parseGitNumstat(output: string): { added: number; deleted: number } {
+    let added = 0;
+    let deleted = 0;
+    for (const line of output.split(/\r?\n/)) {
+        const match = /^(\d+)\t(\d+)\t/.exec(line);
+        if (!match) continue;
+        added += Number(match[1]) || 0;
+        deleted += Number(match[2]) || 0;
+    }
+    return { added, deleted };
+}
+
+const gitStatusMarker = '---ONEAI-DIFF---';
+const gitProbeOptions = { timeout: 4000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 };
+
+export async function gitStatus(project: Project): Promise<GitStatus | undefined> {
+    try {
+        if (project.distro) {
+            const script = [
+                's=$(git --no-optional-locks status --porcelain=v1 -b 2>/dev/null) || exit 1',
+                'printf "%s\\n" "$s"',
+                `if [ "$(printf '%s\\n' "$s" | wc -l)" -gt 1 ]; then printf '%s\\n' '${gitStatusMarker}'; git --no-optional-locks diff --numstat HEAD 2>/dev/null || git --no-optional-locks diff --numstat 2>/dev/null || true; fi`,
+            ].join('; ');
+            const { stdout } = await exec(wsl, linuxArgs(project, 'sh', ['-c', script]), gitProbeOptions);
+            const [statusPart, diffPart = ''] = stdout.split(gitStatusMarker);
+            const base = parseGitPorcelain(statusPart);
+            if (!base.branch && !base.changed && !base.ahead && !base.behind) return undefined;
+            const diff = base.changed > 0 ? parseGitNumstat(diffPart) : { added: 0, deleted: 0 };
+            return { ...base, ...diff };
+        }
+        const { stdout } = await exec('git.exe', ['--no-optional-locks', 'status', '--porcelain=v1', '-b'], { ...gitProbeOptions, cwd: project.directory });
+        const base = parseGitPorcelain(stdout);
+        if (!base.branch && !base.changed && !base.ahead && !base.behind) return undefined;
+        let diff = { added: 0, deleted: 0 };
+        if (base.changed > 0) {
+            const numstat = await exec('git.exe', ['--no-optional-locks', 'diff', '--numstat', 'HEAD'], { ...gitProbeOptions, cwd: project.directory })
+                .catch(() => exec('git.exe', ['--no-optional-locks', 'diff', '--numstat'], { ...gitProbeOptions, cwd: project.directory }))
+                .then(res => res.stdout)
+                .catch(() => '');
+            diff = parseGitNumstat(numstat);
+        }
+        return { ...base, ...diff };
+    } catch {
+        return undefined;
+    }
+}
+
 export async function gitBranch(project: Project): Promise<string> {
     try {
-        const args = ['branch', '--show-current'];
+        const args = ['--no-optional-locks', 'branch', '--show-current'];
         const { stdout } = project.distro
-            ? await exec(wsl, linuxArgs(project, 'git', args), probeOptions)
-            : await exec('git.exe', args, { ...probeOptions, cwd: project.directory });
+            ? await exec(wsl, linuxArgs(project, 'git', args), gitProbeOptions)
+            : await exec('git.exe', args, { ...gitProbeOptions, cwd: project.directory });
         return stdout.trim();
     } catch {
         return '';
@@ -272,10 +362,92 @@ export async function localReadPath(path: string, distro?: string): Promise<stri
     return `\\\\wsl.localhost\\${distro}${path.replace(/\//g, '\\')}`;
 }
 
+const unsafeWindowsExecPattern = /\.(?:exe|bat|cmd|com|msi|ps1|vbs|vbe|js|jse|wsf|wsh|scr|lnk|pif|reg|hta)$/i;
+
+function posixToWslWindowsPath(normalizedPosix: string, distro: string): string {
+    const mnt = /^\/mnt\/([a-zA-Z])(?:\/(.*))?$/.exec(normalizedPosix);
+    if (mnt) {
+        const drive = mnt[1].toUpperCase();
+        const rest = (mnt[2] ?? '').replace(/\//g, '\\');
+        return rest ? `${drive}:\\${rest}` : `${drive}:\\`;
+    }
+    return `\\\\wsl.localhost\\${distro}${normalizedPosix.replace(/\//g, '\\')}`;
+}
+
+export function wslFileUriToWindowsPath(
+    uri: string,
+    distro: string,
+    pathExists: (candidate: string) => boolean = existsSync,
+): { path: string; unsafeExecutable: boolean } | undefined {
+    const cleanDistro = distro.trim();
+    if (!cleanDistro || /[\\/]/.test(cleanDistro)) return undefined;
+    let url: URL;
+    try {
+        url = new URL(uri.trim());
+    } catch {
+        return undefined;
+    }
+    if (url.protocol !== 'file:') return undefined;
+    // Only translate local file:// URIs (reject arbitrary remote SMB hosts).
+    if (url.host && url.host.toLowerCase() !== 'localhost') return undefined;
+    let decoded: string;
+    try {
+        decoded = decodeURIComponent(url.pathname);
+    } catch {
+        return undefined;
+    }
+    if (!decoded || decoded.includes('\0')) return undefined;
+    // Leave native Windows drive file URIs (/C:/...) untouched.
+    if (/^\/[a-zA-Z]:[\\/]/.test(decoded)) return undefined;
+    const normalized = posix.normalize(decoded);
+    if (!normalized.startsWith('/')) return undefined;
+
+    let resolved = posixToWslWindowsPath(normalized, cleanDistro);
+    const lineSuffix = /:\d+(?::\d+)?$/.exec(normalized);
+    if (lineSuffix) {
+        const withoutLine = normalized.slice(0, -lineSuffix[0].length);
+        if (withoutLine.startsWith('/')) {
+            const candidate = posixToWslWindowsPath(withoutLine, cleanDistro);
+            try {
+                if (!pathExists(resolved) && pathExists(candidate)) resolved = candidate;
+            } catch { /* Keep original path when stat fails. */ }
+        }
+    }
+    return { path: resolved, unsafeExecutable: unsafeWindowsExecPattern.test(resolved) };
+}
+
 export async function readCliOutput(project: Project, command: Command): Promise<string> {
     const plan = commandFor(project, command);
     const { stdout } = await exec(plan.command, plan.args, { ...probeOptions, cwd: plan.cwd,
         env: plan.env && { ...process.env, ...plan.env }, maxBuffer: 32 * 1024 * 1024 });
+    return stdout.trim();
+}
+
+export async function readAgyUsage(project: Project, executable = 'agy', env?: Record<string, string>): Promise<string> {
+    const mergedEnv = env ? { ...process.env, ...env } : undefined;
+    const baseOptions = {
+        timeout: 45_000,
+        windowsHide: true,
+        maxBuffer: 4 * 1024 * 1024,
+    };
+    if (!project.distro) {
+        try {
+            const { stdout } = await exec(executable, ['usage', '--json'], {
+                ...baseOptions,
+                cwd: project.directory,
+                env: mergedEnv,
+            });
+            return stdout.trim();
+        } catch {
+            // Fall back to PowerShell when executable is a .cmd/.ps1 shim or alias.
+        }
+    }
+    const plan = commandFor(project, { executable, args: ['usage', '--json'], env });
+    const { stdout } = await exec(plan.command, plan.args, {
+        ...baseOptions,
+        cwd: plan.cwd,
+        env: plan.env && { ...process.env, ...plan.env },
+    });
     return stdout.trim();
 }
 

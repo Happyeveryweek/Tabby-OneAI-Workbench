@@ -1,14 +1,15 @@
 import { AfterViewInit, ChangeDetectorRef, Component, ElementRef, HostListener, Inject, Injectable, Injector, Input, NgZone, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { posix, win32 } from 'node:path';
 import { Subject } from 'rxjs';
 import type { Subscription } from 'rxjs';
 import { BaseTabComponent } from './host';
 import type { Tab } from './host';
-import { distributions, environment, resolveProjectLocation, terminalCommand } from './commands';
-import type { Project } from './commands';
+import { distributions, environment, terminalCommand } from './commands';
+import type { GitStatus, Project } from './commands';
 import { cliBrand, supportedCli, terminalIconSource } from './cli-icons';
 import { WorkbenchI18n } from './i18n';
 import { statusDisplay, taskStatusLabel, WorkspaceService } from './workspace';
-import type { Task } from './workspace';
+import type { DiscoveredProject, ProjectCandidateReport, Task } from './workspace';
 import { defaultAccount } from './codex';
 import type { HistoryEntry } from './codex';
 import type { Quota, QuotaPool, QuotaWindow } from './codex-data';
@@ -38,21 +39,21 @@ const theme = `
         --oneai-line:var(--palette-line,color-mix(in srgb,currentColor 16%,transparent));
         --oneai-tree-line:color-mix(in srgb,var(--palette-fg-subtle,currentColor) 36%,transparent);
         --oneai-active:var(--palette-selected,color-mix(in srgb,#29b5e5 17%,transparent));
-        --oneai-accent:var(--palette-accent,light-dark(#066e91,#38bdf8)); --oneai-green:var(--palette-success,light-dark(#146c43,#34d399));
-        --oneai-amber:var(--palette-warning,light-dark(#845500,#fbbf24)); --oneai-red:var(--palette-danger,light-dark(#a52237,#fb7185));
-        --oneai-purple:var(--palette-violet,light-dark(#674197,#c084fc)); }
+        --oneai-accent:var(--palette-accent,light-dark(#2e6d99,#6ea5ce)); --oneai-green:var(--palette-success,light-dark(#34764c,#74b484));
+        --oneai-amber:var(--palette-warning,light-dark(#936925,#c9a265)); --oneai-red:var(--palette-danger,light-dark(#a4404f,#cc7480));
+        --oneai-purple:var(--palette-violet,light-dark(#6c5296,#9d8ec4)); }
     button { font:inherit; color:inherit; background:transparent; border:0; border-radius:6px; min-height:28px; cursor:pointer }
     button:hover:not(:disabled) { background:var(--palette-hover,color-mix(in srgb,currentColor 8%,transparent)) }
     button:focus-visible { outline:2px solid var(--oneai-accent); outline-offset:-2px }
     .quiet { opacity:.73 }
     .ellipsis { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
 
-    /* 全插件唯一统一状态视觉规范：无背景衬托，静态 5px 实心小圆点 + 语义色英文；仅左侧栏运行中会话行使用 2×4 方块点阵旋转 */
-    .running,.working { color:var(--oneai-green) }
-    .starting,.unread,.waiting,.dormant { color:var(--oneai-amber) }
-    .ready,.online { color:var(--oneai-accent) }
+    /* 全插件统一低饱和护眼状态视觉规范：Running = 柔蓝，Ready = 鼠尾草绿，Waiting = 暖砂金，Error = 干枯玫瑰红 */
+    .running,.working { color:var(--oneai-accent) }
+    .ready,.online,.safe { color:var(--oneai-green) }
+    .starting,.unread,.waiting,.dormant,.warn { color:var(--oneai-amber) }
     .stopped { color:var(--palette-fg-faint,color-mix(in srgb,currentColor 52%,transparent)) }
-    .failed,.error { color:var(--oneai-red) }
+    .failed,.error,.danger { color:var(--oneai-red) }
 
     .dot { width:5px; height:5px; border-radius:50%; background:currentColor; flex:none; box-sizing:border-box; }
     .dot.stopped,.stopped > .dot {
@@ -149,20 +150,28 @@ const theme = `
         .tree-scrollbar-thumb:hover { width:4.5px; background:color-mix(in srgb,var(--palette-fg-subtle,currentColor) 68%,transparent); }
         .tree-wrap.dragging .tree-scrollbar-thumb { width:4.5px; background:color-mix(in srgb,var(--oneai-accent) 78%,transparent); }
         .message { margin:10px; font-size:var(--oneai-size-body) }
-        .project { margin-bottom:10px }
+        .project { margin-bottom:7px; border-radius:9px; overflow:hidden;
+            background:color-mix(in srgb,currentColor 2.2%,transparent);
+            border:1px solid color-mix(in srgb,var(--oneai-line) 76%,transparent);
+            transition:border-color .14s ease; }
+        .project:last-child { margin-bottom:0; }
+        .project:hover:not(.active-project) { border-color:color-mix(in srgb,var(--oneai-line) 120%,currentColor 6%); }
+        .project.active-project { border-color:color-mix(in srgb,var(--oneai-accent) 44%,var(--oneai-line));
+            background:linear-gradient(180deg,color-mix(in srgb,var(--oneai-accent) 7%,transparent) 0%,color-mix(in srgb,currentColor 2.4%,transparent) 42px); }
         .project-head,.task { display:flex; align-items:center; gap:6px; min-width:0 }
-        .project-head { padding:1px 3px 1px 0; border-radius:8px; }
+        .project-head { padding:2px 4px 2px 1px; border-radius:0; }
         .project-head:hover,.project-head:focus-within { background:var(--palette-hover,color-mix(in srgb,currentColor 5%,transparent)); }
-        .project-name { display:flex; align-items:center; gap:6px; min-width:0; flex:1; padding:4px 5px; text-align:start }
+        .project-name { display:flex; align-items:center; gap:5.5px; min-width:0; flex:1; padding:4px 5px; text-align:start; border-radius:6px; }
         .project-chevron { width:12px; font-size:var(--oneai-size-small); opacity:.65; flex:none; text-align:center; }
         .project-identity { display:flex; align-items:center; gap:5px; min-width:0; flex:1; }
         .project-title { font-weight:600; }
-        .folder-mark { flex:none; width:15px; height:15px; color:var(--oneai-accent); }
+        .folder-mark { flex:none; width:14px; height:14px; color:var(--oneai-accent); }
         .branch,.runtime-badge { display:inline-flex; flex:none; align-items:center; gap:3px; }
         .branch { font:var(--oneai-size-caption) var(--oneai-mono-font,Consolas,monospace); color:var(--oneai-purple);
             padding:1.5px 6px; border-radius:999px; background:color-mix(in srgb,var(--oneai-purple) 11%,transparent);
-            border:1px solid color-mix(in srgb,var(--oneai-purple) 28%,transparent); max-width:74px; }
+            border:1px solid color-mix(in srgb,var(--oneai-purple) 28%,transparent); max-width:84px; }
         .branch svg,.runtime-badge svg { flex:none; width:10px; height:10px; }
+        .branch-dirty-dot { flex:none; width:5px; height:5px; border-radius:50%; background:var(--oneai-amber); }
         .runtime-badge { font:var(--oneai-size-small) var(--oneai-mono-font,Consolas,monospace); padding:1px 4px;
             border-radius:4px; background:color-mix(in srgb,var(--oneai-accent) 13%,transparent); color:var(--oneai-accent); }
         .runtime-badge.windows { background:color-mix(in srgb,currentColor 7%,transparent); color:inherit; opacity:.75; }
@@ -176,33 +185,80 @@ const theme = `
         .rail-project { width:34px; height:34px; min-height:34px; padding:0; border-radius:9px; color:var(--oneai-accent);
             display:grid; place-items:center; }
 
-        /* 两级连续竖横圆角折线：项目 竖横-> 模型(CLI) 竖横-> 会话（零外边距断缝、隔离行边框） */
-        .task-list { margin:0 0 0 14px; padding:2px 0 0 13px; }
-        .cli-sessions { margin:0 0 0 13px; padding:1px 0 3px 13px; }
-        .branch-node { position:relative; --node-center:14px; margin:0; }
-        .branch-node::before,.branch-node::after { content:''; position:absolute; pointer-events:none; inset-inline-start:-13px; }
-        .branch-node::before { top:0; bottom:-1px; width:1.5px; background:var(--oneai-tree-line); }
-        .branch-node::after { top:var(--node-center); width:11px; height:1.5px; background:var(--oneai-tree-line); }
-        .branch-node:last-child::before { bottom:auto; height:calc(var(--node-center) + 1.5px); width:11px; background:transparent;
-            border-inline-start:1.5px solid var(--oneai-tree-line); border-bottom:1.5px solid var(--oneai-tree-line);
-            border-end-start-radius:6px; box-sizing:border-box; }
-        .branch-node:last-child::after { display:none; }
-        .task-list > .branch-node:first-child::before { top:-2px; }
-        .task-list > .branch-node:first-child:last-child::before { height:calc(var(--node-center) + 3.5px); }
-        .cli-sessions > .branch-node:first-child::before { top:-1px; }
-        .cli-sessions > .branch-node:first-child:last-child::before { height:calc(var(--node-center) + 2.5px); }
+        /* 卡片主体 + Git 通栏锚点 + 两级统一中性细折线（Git 圆点 -> 模型(CLI) -> 会话） */
+        .project-body { position:relative; border-top:1px solid color-mix(in srgb,var(--oneai-line) 65%,transparent); }
+        .project-run-layer { position:absolute; inset:0; pointer-events:none; overflow:hidden; z-index:3; mix-blend-mode:lighten; }
+        .tree-run-pulse { position:absolute; left:0; top:0; width:14px; height:2.5px; border-radius:999px;
+            background:linear-gradient(90deg,transparent 0%,color-mix(in srgb,var(--oneai-accent) 88%,transparent) 52%,#cbe6fb 100%);
+            box-shadow:0 0 6px 1px color-mix(in srgb,var(--oneai-accent) 72%,transparent);
+            offset-rotate:auto; pointer-events:none; will-change:offset-distance,opacity; }
+        @media (prefers-reduced-motion: reduce) { .project-run-layer { display:none; } }
+        .project-git-bar { position:relative; display:flex; width:100%; align-items:center; gap:7px; padding:5px 8px 5px 11px;
+            min-height:26px; border-radius:0; min-width:0; text-align:start;
+            background:color-mix(in srgb,var(--oneai-amber) 6%,transparent);
+            border-bottom:1px solid color-mix(in srgb,var(--oneai-line) 65%,transparent); }
+        .project-git-bar.sync-only { background:color-mix(in srgb,var(--oneai-accent) 6%,transparent); }
+        .project-git-bar:hover { background:color-mix(in srgb,var(--oneai-amber) 11%,transparent); }
+        .project-git-bar.sync-only:hover { background:color-mix(in srgb,var(--oneai-accent) 11%,transparent); }
+        .project-git-bar.refreshing { opacity:.62; }
+        .project-git-bar.has-children::after { content:''; position:absolute; inset-inline-start:13.75px;
+            top:calc(50% + 4px); bottom:-1px; width:1.5px; background:var(--oneai-tree-line); pointer-events:none; }
+        .git-anchor { width:7px; height:7px; border-radius:50%; flex:none; position:relative; z-index:2;
+            background:var(--oneai-amber); box-shadow:0 0 0 2.5px color-mix(in srgb,var(--oneai-amber) 18%,transparent); }
+        .project-git-bar.sync-only .git-anchor { background:var(--oneai-accent);
+            box-shadow:0 0 0 2.5px color-mix(in srgb,var(--oneai-accent) 18%,transparent); }
+        .git-label { font-size:var(--oneai-size-caption); font-weight:600; color:var(--palette-fg-subtle,inherit); white-space:nowrap; }
+        .git-metrics { margin-inline-start:auto; display:inline-flex; align-items:center; gap:5px; flex:none;
+            font:var(--oneai-size-caption) var(--oneai-mono-font,Consolas,monospace); font-variant-numeric:tabular-nums; }
+        .git-add { color:var(--oneai-green); font-weight:600; }
+        .git-del { color:var(--oneai-red); font-weight:600; }
+        .git-files { padding:0 5px; min-width:18px; height:16px; line-height:15px; text-align:center; border-radius:5px;
+            font-size:var(--oneai-size-small); font-weight:600; color:var(--oneai-amber);
+            background:color-mix(in srgb,var(--oneai-amber) 16%,transparent);
+            border:1px solid color-mix(in srgb,var(--oneai-amber) 34%,transparent); }
+        .git-ahead,.git-behind { padding:0 4.5px; height:16px; line-height:15px; border-radius:5px;
+            font-size:var(--oneai-size-small); font-weight:600; }
+        .git-ahead { color:var(--oneai-accent); background:color-mix(in srgb,var(--oneai-accent) 15%,transparent);
+            border:1px solid color-mix(in srgb,var(--oneai-accent) 32%,transparent); }
+        .git-behind { color:var(--oneai-amber); background:color-mix(in srgb,var(--oneai-amber) 15%,transparent);
+            border:1px solid color-mix(in srgb,var(--oneai-amber) 32%,transparent); }
 
-        .cli-node-title { display:flex; width:100%; gap:7px; align-items:center; padding:3px 7px;
-            font-size:var(--oneai-size-meta); min-height:28px; border-radius:7px; min-width:0; }
+        .task-list { margin:0; padding:3px 6px 6px 26px; --tree-x:-12.25px; --tree-w:10.5px; }
+        .cli-sessions { margin:0 0 0 12px; padding:1px 0 3px 13px; --tree-x:-13px; --tree-w:11px; }
+        .branch-node { position:relative; --node-center:13px; margin:0; }
+        .branch-node::before,.branch-node::after { content:''; position:absolute; pointer-events:none; inset-inline-start:var(--tree-x); box-sizing:border-box; }
+        .branch-node::after { top:0; height:calc(var(--node-center) + 1.5px); width:var(--tree-w); background:transparent;
+            border-inline-start:1.5px solid var(--oneai-tree-line); border-bottom:1.5px solid var(--oneai-tree-line);
+            border-end-start-radius:6px; }
+        .branch-node:not(:last-child)::before { top:calc(var(--node-center) - 4.5px); bottom:-1px; width:1.5px; background:var(--oneai-tree-line); }
+        .branch-node:last-child::before { display:none; }
+        .task-list > .branch-node:first-child::after { top:-3px; height:calc(var(--node-center) + 4.5px); }
+        .cli-sessions > .branch-node:first-child::after { top:-1px; height:calc(var(--node-center) + 2.5px); }
+
+        .cli-node-title { display:flex; width:100%; gap:6.5px; align-items:center; padding:2.5px 6px;
+            font-size:var(--oneai-size-meta); min-height:26px; border-radius:7px; min-width:0; }
         .cli-node-title strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
         .cli-node-title .cli-chevron { margin-inline-start:auto; font-size:var(--oneai-size-small); opacity:.62; flex:none; }
-        .leaf { --node-center:15px; padding-bottom:2px; }
+        .leaf { --node-center:14px; padding-bottom:2px; }
+        .leaf.is-running-node::after { border-inline-start-color:color-mix(in srgb,var(--oneai-accent) 42%,var(--oneai-tree-line));
+            border-bottom-color:color-mix(in srgb,var(--oneai-accent) 42%,var(--oneai-tree-line)); }
         .leaf:last-child { padding-bottom:0; }
-        .more-node { --node-center:12px; }
-        .more-actions { display:flex; align-items:center; gap:2px; }
-        .tree-more { min-height:24px; padding:2px 8px; font-size:var(--oneai-size-caption); color:var(--oneai-accent); }
-        .tree-collapse { color:var(--palette-fg-subtle,inherit); opacity:.85; }
-        .tree-collapse:hover { color:var(--oneai-accent); opacity:1; }
+        .more-node { --node-center:12px; padding-top:2px; }
+        .more-actions { display:inline-flex; align-items:center; gap:5px; }
+        .tree-more { display:inline-flex; align-items:center; gap:4px; height:20px; min-height:20px; padding:0 7.5px;
+            border-radius:6px; font-size:var(--oneai-size-small); font-weight:500; line-height:1;
+            color:var(--palette-fg-subtle,color-mix(in srgb,currentColor 68%,transparent));
+            background:color-mix(in srgb,currentColor 4%,transparent);
+            border:1px solid color-mix(in srgb,var(--oneai-line) 72%,transparent);
+            transition:color .14s ease,background .14s ease,border-color .14s ease; }
+        .tree-more i { font-size:9px; opacity:.78; }
+        .tree-more:hover { color:var(--oneai-accent);
+            background:color-mix(in srgb,var(--oneai-accent) 10%,transparent);
+            border-color:color-mix(in srgb,var(--oneai-accent) 36%,transparent); }
+        .tree-collapse { background:transparent; border-color:color-mix(in srgb,var(--oneai-line) 55%,transparent); opacity:.86; }
+        .tree-collapse:hover { color:var(--palette-fg,inherit); opacity:1;
+            background:color-mix(in srgb,currentColor 7%,transparent);
+            border-color:color-mix(in srgb,var(--oneai-line) 110%,transparent); }
 
         .task-row { display:flex; gap:3px; align-items:center; border-radius:7px; padding-inline:1px 4px;
             border:1px solid transparent; position:relative; }
@@ -241,7 +297,8 @@ const theme = `
         .rail footer { flex-direction:column; gap:5px; padding:6px 4px }
         .rail footer button { width:34px; min-height:34px; padding:0; }
         .rail .tree { padding:6px 4px }
-        .rail .project-head { justify-content:center }
+        .rail .project { border:0; background:transparent; border-radius:0; overflow:visible; margin-bottom:6px; }
+        .rail .project-head { justify-content:center; padding:0; }
         .resize { position:absolute; inset:0 -3px 0 auto; width:6px; z-index:2; cursor:col-resize; touch-action:none }
 
         /* 二级弹窗与圆角菜单 */
@@ -249,8 +306,130 @@ const theme = `
             background-image:linear-gradient(var(--oneai-surface),var(--oneai-surface));
             border:1px solid var(--oneai-line); border-radius:12px; padding:0; width:min(420px,calc(100vw - 24px));
             user-select:text; box-shadow:0 20px 56px #0008; }
-        dialog.add-project-dialog { width:min(476px,calc(100vw - 24px)); }
-        dialog::backdrop { background:#080e18a8; backdrop-filter:blur(2px); }
+        dialog.add-project-dialog, dialog.oneai-modal { max-height:min(740px,calc(100dvh - 48px)); overflow:hidden; }
+        dialog.add-project-dialog { width:min(590px,calc(100vw - 28px)); height:min(650px,calc(100dvh - 48px)); }
+        dialog.rename-dialog { width:min(460px,calc(100vw - 28px)); }
+        dialog.task-dialog { width:min(440px,calc(100vw - 28px)); }
+        dialog.add-project-dialog[open], dialog.oneai-modal[open] { display:flex; flex-direction:column; }
+        dialog.add-project-dialog > form, dialog.oneai-modal > form { display:flex; flex-direction:column; flex:1; min-height:0; padding:0; gap:0; overflow:hidden; }
+        .rename-input-wrap { position:relative; display:flex; align-items:center; }
+        .rename-input-wrap input { width:100%; height:36px; padding:0 32px 0 11px; border-radius:9px;
+            border:1px solid var(--palette-line-strong,var(--oneai-line));
+            background:var(--palette-control,var(--theme-bg,#141b24)); font-size:var(--oneai-size-body);
+            transition:border-color .14s,box-shadow .14s; }
+        .rename-input-wrap input:focus { outline:none; border-color:var(--oneai-accent);
+            box-shadow:0 0 0 2.5px color-mix(in srgb,var(--oneai-accent) 20%,transparent); }
+        .rename-clear-btn { position:absolute; right:6px; width:22px; height:22px; min-height:22px; padding:0; border-radius:6px;
+            display:grid; place-items:center; color:var(--palette-fg-subtle,inherit); font-size:13px; line-height:1; opacity:.72; }
+        .rename-clear-btn:hover { opacity:1; color:inherit; background:var(--palette-hover,color-mix(in srgb,currentColor 10%,transparent)); }
+        .rename-count { font:500 11px/1 var(--oneai-mono-font,Consolas,monospace); font-variant-numeric:tabular-nums; opacity:.66; }
+        .rename-note { display:flex; align-items:center; gap:7px; padding:8px 10px; border-radius:8px;
+            background:var(--palette-panel,color-mix(in srgb,currentColor 4%,transparent));
+            border:1px solid color-mix(in srgb,var(--oneai-line) 85%,transparent);
+            font-size:var(--oneai-size-caption); opacity:.8; line-height:1.45; }
+        .rename-note i { color:var(--oneai-accent); flex:none; }
+        .ap-reset-btn { padding:5px 10px; border-radius:8px; border:1px solid var(--oneai-line);
+            background:transparent; font-size:var(--oneai-size-caption); color:var(--palette-fg-subtle,inherit); white-space:nowrap; }
+        .ap-reset-btn:hover { color:inherit; border-color:var(--palette-line-strong,var(--oneai-line));
+            background:var(--palette-hover,color-mix(in srgb,currentColor 8%,transparent)); }
+        .ap-header { flex:none; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 18px;
+            border-bottom:1px solid var(--oneai-line); background:var(--palette-panel,color-mix(in srgb,currentColor 3%,transparent)); }
+        .ap-header-left { display:flex; align-items:center; gap:10px; min-width:0; }
+        .ap-header-icon { width:28px; height:28px; border-radius:8px; display:grid; place-items:center; flex:none;
+            background:color-mix(in srgb,var(--oneai-accent) 14%,transparent); color:var(--oneai-accent); }
+        .ap-header-title { display:grid; gap:2px; min-width:0; }
+        .ap-header-title h2 { font-size:calc(var(--oneai-size) * 1.08); margin:0; line-height:1.25; }
+        .ap-header-title span { font-size:var(--oneai-size-caption); }
+        .ap-body { flex:1; min-height:0; overflow-y:auto; padding:15px 18px; display:flex; flex-direction:column; gap:14px; }
+        .ap-section { flex:none; display:flex; flex-direction:column; gap:7px; min-width:0; }
+        .ap-discover-section { flex:1 1 auto; min-height:170px; }
+        .ap-label-row { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+        .ap-label, form label.ap-label { display:inline-flex; align-items:center; gap:6px; font-size:var(--oneai-size-meta); font-weight:600; }
+        .ap-step { width:17px; height:17px; border-radius:50%; display:grid; place-items:center; flex:none;
+            font:700 10px/1 var(--oneai-mono-font,Consolas,monospace);
+            background:color-mix(in srgb,var(--oneai-accent) 16%,transparent); color:var(--oneai-accent); }
+        .ap-subnote { font-size:var(--oneai-size-small); opacity:.7; }
+        .ap-env-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+        .ap-env-card { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 12px;
+            border-radius:10px; border:1px solid var(--oneai-line); text-align:start; min-height:0;
+            background:var(--palette-elevated,color-mix(in srgb,currentColor 4%,transparent));
+            contain:layout style paint; }
+        .ap-env-card:hover { border-color:var(--palette-line-strong,var(--oneai-line));
+            background:var(--palette-hover,color-mix(in srgb,currentColor 7%,transparent)); }
+        .ap-env-card.active { border-color:var(--oneai-accent);
+            background:color-mix(in srgb,var(--oneai-accent) 11%,var(--palette-elevated,transparent));
+            box-shadow:0 0 0 2px color-mix(in srgb,var(--oneai-accent) 16%,transparent); }
+        .ap-env-main { display:flex; flex-direction:column; gap:2px; min-width:0; }
+        .ap-env-title { display:inline-flex; align-items:center; gap:6px; font-size:var(--oneai-size-body); font-weight:600; }
+        .ap-env-sub { font-size:var(--oneai-size-small); opacity:.68; }
+        .ap-env-pill { flex:none; font:600 10.5px/1.2 var(--oneai-mono-font,Consolas,monospace); padding:2px 7px; border-radius:999px;
+            background:color-mix(in srgb,currentColor 8%,transparent); opacity:.82; }
+        .ap-env-card.active .ap-env-pill { background:color-mix(in srgb,var(--oneai-accent) 18%,transparent); color:var(--oneai-accent); opacity:1; }
+        .ap-path-row { display:flex; align-items:stretch; gap:8px; min-width:0; }
+        .ap-path-row input { flex:1; font-family:var(--oneai-mono-font,Consolas,monospace); font-size:var(--oneai-size-meta); }
+        .ap-quick-chips { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+        .ap-chip { min-height:22px; height:22px; padding:0 8px; border-radius:6px; border:1px solid var(--oneai-line);
+            background:var(--palette-panel,color-mix(in srgb,currentColor 4%,transparent));
+            font:400 11px/1 var(--oneai-mono-font,Consolas,monospace); opacity:.82; display:inline-flex; align-items:center; gap:4px;
+            max-width:260px; }
+        .ap-chip:hover { opacity:1; border-color:var(--palette-line-strong,var(--oneai-line));
+            background:var(--palette-hover,color-mix(in srgb,currentColor 8%,transparent)); }
+        .ap-alert { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 11px;
+            border-radius:9px; font-size:var(--oneai-size-caption); line-height:1.45; }
+        .ap-alert.warn { background:color-mix(in srgb,var(--oneai-amber) 12%,transparent);
+            border:1px solid color-mix(in srgb,var(--oneai-amber) 38%,var(--oneai-line)); color:var(--oneai-amber); }
+        .ap-alert.info { background:color-mix(in srgb,var(--oneai-accent) 11%,transparent);
+            border:1px solid color-mix(in srgb,var(--oneai-accent) 36%,var(--oneai-line)); color:var(--oneai-accent); }
+        .ap-alert-btn { flex:none; min-height:25px; height:25px; padding:0 9px; border-radius:6px; font-size:11px; font-weight:600;
+            border:1px solid currentColor; background:color-mix(in srgb,currentColor 14%,transparent); color:inherit; white-space:nowrap; }
+        .ap-alert-btn:hover { background:color-mix(in srgb,currentColor 24%,transparent); }
+        .ap-discover-search { position:relative; display:flex; align-items:center; }
+        .ap-discover-search i { position:absolute; left:9px; font-size:11px; opacity:.58; pointer-events:none; }
+        .ap-discover-search input { width:100%; height:29px; padding:0 28px 0 27px; border-radius:8px;
+            border:1px solid var(--oneai-line); background:var(--palette-control,var(--theme-bg,#141b24));
+            font-size:var(--oneai-size-caption); }
+        .ap-discover-search input:focus { outline:none; border-color:var(--oneai-accent); }
+        .ap-discover-search input:disabled { opacity:.55; cursor:default; }
+        .ap-discover-clear { position:absolute; right:5px; width:20px; height:20px; min-height:20px; padding:0; border-radius:5px;
+            display:grid; place-items:center; font-size:13px; line-height:1; opacity:.68; }
+        .ap-discover-clear:hover { opacity:1; }
+        .ap-discover-time { font:400 10.5px/1 var(--oneai-mono-font,Consolas,monospace); opacity:.62; white-space:nowrap; }
+        .ap-discover-list { flex:1 1 auto; min-height:0; border:1px solid var(--oneai-line); border-radius:10px;
+            background:var(--palette-panel,color-mix(in srgb,currentColor 3%,transparent));
+            overflow-y:auto; display:block; }
+        .ap-discover-empty { margin:0; padding:28px 14px; font-size:var(--oneai-size-caption); text-align:center; }
+        .ap-discover-item { width:100%; box-sizing:border-box; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 12px;
+            border:0; border-top:1px solid color-mix(in srgb,var(--oneai-line) 75%,transparent); border-radius:0; min-height:48px;
+            text-align:start; background:transparent; contain:layout style paint; }
+        .ap-discover-item:first-child { border-top:0; }
+        .ap-discover-item:hover { background:var(--palette-hover,color-mix(in srgb,currentColor 7%,transparent)); }
+        .ap-discover-item.selected { background:color-mix(in srgb,var(--oneai-accent) 13%,transparent); }
+        .ap-discover-left { display:flex; flex-direction:column; gap:2px; min-width:0; flex:1; }
+        .ap-discover-name { display:inline-flex; align-items:center; gap:6px; font-size:var(--oneai-size-meta); font-weight:600; min-width:0; }
+        .ap-discover-path { font:400 11px/1.3 var(--oneai-mono-font,Consolas,monospace); opacity:.68; }
+        .ap-discover-meta { display:inline-flex; align-items:center; gap:6px; flex:none; font-size:11px; opacity:.78; }
+        .ap-discover-icons { display:inline-flex; align-items:center; gap:3px; }
+        .ap-tag { display:inline-flex; align-items:center; gap:4px; padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:600;
+            background:color-mix(in srgb,currentColor 8%,transparent); opacity:.86; white-space:nowrap; }
+        .ap-tag.warn { color:var(--oneai-amber); background:color-mix(in srgb,var(--oneai-amber) 14%,transparent); opacity:1; }
+        .ap-tag.accent { color:var(--oneai-accent); background:color-mix(in srgb,var(--oneai-accent) 14%,transparent); opacity:1; }
+        .ap-preflight { flex:none; padding:10px 12px; border-radius:10px; border:1px solid var(--oneai-line);
+            background:var(--palette-elevated,color-mix(in srgb,currentColor 4%,transparent)); display:flex; flex-direction:column; gap:8px; }
+        .ap-preflight.ok { border-color:color-mix(in srgb,var(--oneai-green) 36%,var(--oneai-line)); }
+        .ap-preflight.dup { border-color:color-mix(in srgb,var(--oneai-amber) 40%,var(--oneai-line)); }
+        .ap-preflight.err { border-color:color-mix(in srgb,var(--oneai-red) 42%,var(--oneai-line)); }
+        .ap-preflight-top { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+        .ap-preflight-badges { display:inline-flex; align-items:center; gap:7px; flex-wrap:wrap; font-size:var(--oneai-size-caption); }
+        .ap-alias-row { display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:7px;
+            border-top:1px solid color-mix(in srgb,var(--oneai-line) 70%,transparent); font-size:var(--oneai-size-caption); }
+        .ap-alias-input { height:26px; width:200px; padding:0 8px!important; border-radius:6px!important; font-size:var(--oneai-size-caption)!important; }
+        .ap-footer { flex:none; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:11px 18px;
+            border-top:1px solid var(--oneai-line); background:var(--palette-panel,color-mix(in srgb,currentColor 3%,transparent)); }
+        .ap-footer-actions { display:flex; align-items:center; gap:8px; flex:none; }
+        .ap-footer-actions button { padding:5px 13px; border-radius:8px; border:1px solid var(--oneai-line);
+            background:var(--palette-control,transparent); }
+        .ap-footer-actions button:disabled { opacity:.5; cursor:not-allowed; }
+        dialog::backdrop { background:#080e1899; }
         .task-menu { box-sizing:border-box; position:fixed; inset:auto; margin:0; padding:5px; min-width:min(224px,calc(100vw - 16px));
             max-height:calc(100dvh - 16px); overflow:auto; color:inherit;
             background-color:var(--oneai-opaque-base,light-dark(#f4f7fb,#151d28));
@@ -273,14 +452,6 @@ const theme = `
         .dialog-close { width:28px; height:28px; min-height:28px; padding:0; border-radius:7px; font-size:18px; line-height:1;
             display:grid; place-items:center; color:var(--palette-fg-subtle,inherit); flex:none; }
         .field-group { display:grid; gap:6px; min-width:0; }
-        .env-options { display:flex; flex-wrap:wrap; gap:7px; }
-        .env-option { display:inline-flex; align-items:center; gap:7px; min-height:32px; padding:4px 11px; border-radius:8px;
-            border:1px solid var(--oneai-line); background:var(--palette-control,color-mix(in srgb,currentColor 5%,transparent));
-            font-size:var(--oneai-size-meta); font-weight:500; }
-        .env-option.active { background:var(--oneai-active); color:var(--oneai-accent);
-            border-color:color-mix(in srgb,var(--oneai-accent) 55%,var(--oneai-line)); font-weight:600; }
-        .dir-input-row { display:flex; align-items:stretch; gap:8px; min-width:0; }
-        .dir-input-row input { flex:1; }
         .browse-btn { flex:none; display:inline-flex; align-items:center; gap:6px; padding:0 12px; min-height:34px; border-radius:8px;
             border:1px solid var(--oneai-line); background:var(--palette-control,color-mix(in srgb,currentColor 6%,transparent));
             font-size:var(--oneai-size-meta); font-weight:500; white-space:nowrap; }
@@ -332,13 +503,13 @@ const theme = `
             <div #treeWrap class="tree-wrap">
             <div #treeEl class="tree">
                 <p *ngIf="!small && !workspace.projects.length" class="message quiet">{{ i18n.text('添加项目后，可从目录启动 AI CLI。', 'Add a project folder to launch AI CLIs from its directory.') }}</p>
-                <section class="project" *ngFor="let project of filteredProjects; let projectIndex = index; trackBy: byId">
+                <section class="project" [class.active-project]="!small && isActiveProject(project)" [class.folded]="isProjectFolded(project, projectIndex)" *ngFor="let project of filteredProjects; let projectIndex = index; trackBy: byId" [attr.data-project-id]="project.id">
                     <div class="project-head" (contextmenu)="openActions($event, project)">
                         <button type="button" *ngIf="!small" class="project-name" (click)="toggle(project, projectIndex)" (keydown.shift.f10)="openActions($event, project)"
                             aria-haspopup="true" [attr.aria-expanded]="!isProjectFolded(project, projectIndex)" [title]="project.name + ' · ' + environment(project) + ' · ' + project.directory">
                             <i class="fas project-chevron" [class.fa-angle-right]="isProjectFolded(project, projectIndex)" [class.fa-angle-down]="!isProjectFolded(project, projectIndex)" aria-hidden="true"></i>
-                            <svg *ngIf="isProjectFolded(project, projectIndex); else openFolderIcon" class="folder-mark" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.2A1.2 1.2 0 0 1 3.2 3h3l1.6 1.7h5A1.2 1.2 0 0 1 14 5.9v5.9a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4.2Z"/></svg>
-                            <ng-template #openFolderIcon><svg class="folder-mark" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" aria-hidden="true"><path d="M2 12.7V4a1 1 0 0 1 1-1h3l1.6 1.8H13a1 1 0 0 1 1 1v1M2 13h10.5a.8.8 0 0 0 .76-.55L15 8.1a.6.6 0 0 0-.56-.8H5.2a1 1 0 0 0-.9.58L2 13Z"/></svg></ng-template>
+                            <svg *ngIf="isProjectFolded(project, projectIndex); else openFolderIcon" class="folder-mark" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.2A1.2 1.2 0 0 1 3.2 3h3l1.6 1.7h5A1.2 1.2 0 0 1 14 5.9v5.9a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4.2Z"/></svg>
+                            <ng-template #openFolderIcon><svg class="folder-mark" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" aria-hidden="true"><path d="M2 12.7V4a1 1 0 0 1 1-1h3l1.6 1.8H13a1 1 0 0 1 1 1v1M2 13h10.5a.8.8 0 0 0 .76-.55L15 8.1a.6.6 0 0 0-.56-.8H5.2a1 1 0 0 0-.9.58L2 13Z"/></svg></ng-template>
                             <span class="project-identity">
                                 <span class="project-title ellipsis">{{ project.name }}</span>
                                 <span class="runtime-badge" [class.windows]="!project.distro" [title]="project.distro ? 'WSL · ' + project.distro : 'PowerShell 7'" [attr.aria-label]="project.distro ? 'WSL · ' + project.distro : 'Windows'">
@@ -346,8 +517,8 @@ const theme = `
                                     <ng-template #windowsBadge><svg width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M1 1h4.5v4.5H1zM6.5 1H11v4.5H6.5zM1 6.5h4.5V11H1zM6.5 6.5H11V11H6.5z"/></svg></ng-template>
                                 </span>
                             </span>
-                            <span class="branch" *ngIf="workspace.branches.get(project.id) as branch" [title]="branch">
-                                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 4v8M12 5c0 3-1 4.5-4 4.5H4"/><circle cx="4" cy="2.5" r="1.5"/><circle cx="4" cy="13.5" r="1.5"/><circle cx="12" cy="3.5" r="1.5"/></svg><span class="ellipsis">{{ branch }}</span>
+                            <span class="branch" *ngIf="workspace.branches.get(project.id) as branch" [title]="branchTitle(project, branch)">
+                                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 4v8M12 5c0 3-1 4.5-4 4.5H4"/><circle cx="4" cy="2.5" r="1.5"/><circle cx="4" cy="13.5" r="1.5"/><circle cx="12" cy="3.5" r="1.5"/></svg><span class="ellipsis">{{ branch }}</span><span *ngIf="hasProjectGitActivity(project)" class="branch-dirty-dot" aria-hidden="true"></span>
                             </span>
                         </button>
                         <button type="button" *ngIf="!small" class="project-pin" [class.pinned]="workspace.isPinned(project)"
@@ -360,8 +531,27 @@ const theme = `
                         <button type="button" *ngIf="small" class="rail-project" [title]="project.name" [attr.aria-label]="project.name + i18n.text(' 项目操作', ' project actions')"
                             aria-haspopup="true" (click)="openActions($event, project)"><i class="fas fa-folder" aria-hidden="true"></i></button>
                     </div>
-                    <div class="task-list" *ngIf="!small && !isProjectFolded(project, projectIndex)">
-                        <div *ngFor="let group of groupsFor(project); let groupIndex = index; trackBy: byId" class="cli-node branch-node">
+                    <div class="project-body" *ngIf="!small && !isProjectFolded(project, projectIndex)">
+                        <div class="project-run-layer" aria-hidden="true"></div>
+                        <button *ngIf="hasProjectGitActivity(project) && gitStatusFor(project) as git" type="button" class="project-git-bar"
+                            [class.sync-only]="!git.changed && git.ahead > 0"
+                            [class.refreshing]="isRefreshingGit(project)"
+                            [class.has-children]="groupsFor(project, projectIndex).length > 0"
+                            [title]="i18n.text('点击刷新 Git 状态', 'Click to refresh Git status')"
+                            (click)="refreshGit($event, project)">
+                            <span class="git-anchor" aria-hidden="true"></span>
+                            <span class="git-label">{{ gitRowLabel(git) }}</span>
+                            <span class="git-metrics">
+                                <span *ngIf="git.changed && git.added" class="git-add">+{{ git.added }}</span>
+                                <span *ngIf="git.changed && git.deleted" class="git-del">-{{ git.deleted }}</span>
+                                <span *ngIf="git.changed" class="git-files">{{ git.changed }}</span>
+                                <span *ngIf="git.ahead" class="git-ahead">↑{{ git.ahead }}</span>
+                                <span *ngIf="git.behind" class="git-behind">↓{{ git.behind }}</span>
+                            </span>
+                        </button>
+                        <div *ngIf="groupsFor(project, projectIndex).length" class="task-list">
+                        <div *ngFor="let group of groupsFor(project, projectIndex); let groupIndex = index; trackBy: byId" class="cli-node branch-node"
+                            [class.has-running-cli]="group.status === 'working' || group.status === 'running'">
                             <button type="button" class="cli-node-title" [attr.aria-expanded]="!isGroupFolded(group.id, groupIndex, projectIndex)" (click)="toggleGroup(group.id, groupIndex, projectIndex)"
                                 (contextmenu)="openActions($event, project, undefined, group)" (keydown.shift.f10)="openActions($event, project, undefined, group)"
                                 aria-haspopup="true" [title]="group.label ? group.name + ' · ' + group.label : group.name">
@@ -373,7 +563,7 @@ const theme = `
                                 <i class="fas cli-chevron" [class.fa-angle-right]="isGroupFolded(group.id, groupIndex, projectIndex)" [class.fa-angle-down]="!isGroupFolded(group.id, groupIndex, projectIndex)" aria-hidden="true"></i>
                             </button>
                             <div *ngIf="!isGroupFolded(group.id, groupIndex, projectIndex)" class="cli-sessions">
-                                <div *ngFor="let row of group.rows; trackBy: byId" class="branch-node leaf">
+                                <div *ngFor="let row of group.rows; trackBy: byId" class="branch-node leaf" [class.is-running-node]="isRunningRow(row.task)">
                                     <div class="task-row" [class.active]="row.task && workspace.selected === row.task"
                                         [class.opened]="row.task?.status === 'running' || row.task?.status === 'starting'"
                                         (contextmenu)="openActions($event, project, row.task || row.entry)" (keydown.shift.f10)="openActions($event, project, row.task || row.entry)">
@@ -405,11 +595,12 @@ const theme = `
                                 </div>
                                 <div *ngIf="group.more || group.canCollapse" class="branch-node more-node">
                                     <div class="more-actions">
-                                        <button *ngIf="group.more" type="button" class="tree-more" [attr.aria-label]="i18n.text('更多 ' + group.name + ' 会话', 'More ' + group.name + ' sessions')" (click)="showMore(project, group.id, group.limit)">{{ i18n.text('更多会话…', 'More sessions…') }}</button>
-                                        <button *ngIf="group.canCollapse" type="button" class="tree-more tree-collapse" [attr.aria-label]="i18n.text('折叠 ' + group.name + ' 会话', 'Collapse ' + group.name + ' sessions')" (click)="collapseMore(group.id)">{{ i18n.text('收起会话', 'Collapse') }}</button>
+                                        <button *ngIf="group.more" type="button" class="tree-more" [attr.aria-label]="i18n.text('展开更多 ' + group.name + ' 会话', 'Show more ' + group.name + ' sessions')" (click)="showMore(project, group.id, group.limit)"><i class="fas fa-angle-down" aria-hidden="true"></i><span>{{ i18n.text('展开更多', 'More') }}</span></button>
+                                        <button *ngIf="group.canCollapse" type="button" class="tree-more tree-collapse" [attr.aria-label]="i18n.text('收起 ' + group.name + ' 会话', 'Collapse ' + group.name + ' sessions')" (click)="collapseMore(group.id)"><i class="fas fa-angle-up" aria-hidden="true"></i><span>{{ i18n.text('收起', 'Less') }}</span></button>
                                     </div>
                                 </div>
                             </div>
+                        </div>
                         </div>
                         <p *ngIf="!workspace.tasksFor(project).length && !workspace.recentFor(project)?.length" class="recent-message quiet">{{ workspace.recentFor(project) ? i18n.text('暂无会话，右键项目启动 AI CLI', 'No sessions yet. Right-click project to start an AI CLI') : i18n.text('正在读取会话…', 'Loading sessions…') }}</p>
                         <p *ngIf="historyErrorProject === project.id" role="alert" class="recent-message error">{{ i18n.text('无法恢复会话，请检查原目录和运行环境。', 'Unable to restore session. Check directory and runtime environment.') }}</p>
@@ -430,39 +621,144 @@ const theme = `
         </section>
         <dialog #projectDialog class="add-project-dialog" [attr.aria-label]="i18n.text('添加项目', 'Add Project')" (click)="dismissProjectDialog($event)" (close)="onProjectDialogClose()">
             <form (submit)="saveProject($event)">
-                <div class="modal-head">
-                    <div class="modal-title-group">
-                        <h2>{{ i18n.text('添加项目', 'Add Project') }}</h2>
-                        <span class="quiet ellipsis">{{ i18n.text('选择运行环境与项目目录', 'Choose runtime environment and project folder') }}</span>
+                <div class="ap-header">
+                    <div class="ap-header-left">
+                        <span class="ap-header-icon" aria-hidden="true"><i class="fas fa-folder-plus"></i></span>
+                        <div class="ap-header-title">
+                            <h2>{{ i18n.text('添加项目', 'Add Project') }}</h2>
+                            <span class="quiet ellipsis">{{ i18n.text('选择运行环境与项目目录，自动导入该目录下已有 AI 会话', 'Choose runtime environment and folder to auto-import AI CLI sessions') }}</span>
+                        </div>
                     </div>
                     <button type="button" class="dialog-close" [attr.aria-label]="i18n.text('关闭', 'Close')" (click)="projectDialog.close()">×</button>
                 </div>
-                <div class="field-group">
-                    <span class="field-label">{{ i18n.text('运行环境', 'Runtime Environment') }}</span>
-                    <div class="env-options" role="radiogroup" [attr.aria-label]="i18n.text('运行环境', 'Runtime Environment')">
-                        <button type="button" class="env-option" role="radio" [attr.aria-checked]="!projectDistro" [class.active]="!projectDistro" (click)="selectProjectEnv(undefined)">
-                            <i class="fab fa-windows" aria-hidden="true"></i>PowerShell 7
-                        </button>
-                        <button *ngFor="let distro of projectDistros; trackBy: byValue" type="button" class="env-option" role="radio" [attr.aria-checked]="projectDistro === distro" [class.active]="projectDistro === distro" (click)="selectProjectEnv(distro)">
-                            <i class="fas fa-terminal" aria-hidden="true"></i>WSL · {{ distro }}
-                        </button>
+
+                <div class="ap-body">
+                    <div class="ap-section">
+                        <div class="ap-label-row">
+                            <span class="ap-label"><span class="ap-step">1</span>{{ i18n.text('选择运行环境', 'Runtime Environment') }}</span>
+                            <span class="ap-subnote">{{ i18n.text('切换环境自动隔离路径草稿，避免跨盘误解析', 'Draft paths stay isolated per environment') }}</span>
+                        </div>
+                        <div class="ap-env-grid" role="radiogroup" [attr.aria-label]="i18n.text('运行环境', 'Runtime Environment')">
+                            <button type="button" class="ap-env-card" role="radio" [attr.aria-checked]="!projectDistro" [class.active]="!projectDistro" (click)="selectProjectEnv(undefined)">
+                                <div class="ap-env-main">
+                                    <span class="ap-env-title"><i class="fab fa-windows" aria-hidden="true"></i>PowerShell 7</span>
+                                    <span class="ap-env-sub ellipsis">{{ i18n.text('Windows 本机目录 · 原生选择器', 'Native Windows directories') }}</span>
+                                </div>
+                                <span *ngIf="envCliCountLabel(undefined) as badge" class="ap-env-pill">{{ badge }}</span>
+                            </button>
+                            <button *ngFor="let distro of projectDistros; trackBy: byValue" type="button" class="ap-env-card" role="radio"
+                                [attr.aria-checked]="projectDistro === distro" [class.active]="projectDistro === distro" (click)="selectProjectEnv(distro)">
+                                <div class="ap-env-main">
+                                    <span class="ap-env-title"><i class="fas fa-terminal" aria-hidden="true"></i>WSL · {{ distro }}</span>
+                                    <span class="ap-env-sub ellipsis">{{ i18n.text('Linux 原生路径 · 自动识别 \\\\wsl.localhost', 'Native Linux path · \\\\wsl.localhost supported') }}</span>
+                                </div>
+                                <span *ngIf="envCliCountLabel(distro) as badge" class="ap-env-pill">{{ badge }}</span>
+                            </button>
+                        </div>
                     </div>
-                </div>
-                <div class="field-group">
-                    <label class="field-label" for="oneai-project-dir">{{ i18n.text('项目目录', 'Project Folder') }}</label>
-                    <div class="dir-input-row">
-                        <input #projectDirectory id="oneai-project-dir" type="text" required [value]="projectPath"
-                            (input)="projectPath = $any($event.target).value" [placeholder]="projectPathPlaceholder">
-                        <button type="button" class="browse-btn" [disabled]="busy || pickingDirectory" (click)="browseProjectDirectory()">
-                            <i class="fas fa-folder-open" aria-hidden="true"></i>{{ pickingDirectory ? i18n.text('选择中…', 'Picking…') : i18n.text('选择目录…', 'Browse…') }}
-                        </button>
+
+                    <div class="ap-section">
+                        <div class="ap-label-row">
+                            <label class="ap-label" for="oneai-project-dir"><span class="ap-step">2</span>{{ i18n.text('选择或输入项目目录', 'Project Directory') }}</label>
+                            <span class="ap-subnote">{{ projectPathHint }}</span>
+                        </div>
+                        <div class="ap-path-row">
+                            <input #projectDirectory id="oneai-project-dir" type="text" [value]="projectPath"
+                                (input)="onProjectPathInput($any($event.target).value)" [placeholder]="projectPathPlaceholder">
+                            <button type="button" class="browse-btn" [disabled]="busy || pickingDirectory" (click)="browseProjectDirectory()">
+                                <i class="fas fa-folder-open" aria-hidden="true"></i>{{ pickingDirectory ? i18n.text('选择中…', 'Picking…') : (projectDistro ? i18n.text('浏览 WSL 目录…', 'Browse WSL…') : i18n.text('浏览文件夹…', 'Browse…')) }}
+                            </button>
+                        </div>
+                        <div *ngIf="projectQuickPaths.length" class="ap-quick-chips">
+                            <span class="ap-subnote">{{ i18n.text('快捷路径：', 'Quick paths:') }}</span>
+                            <button *ngFor="let qpath of projectQuickPaths; trackBy: byValue" type="button" class="ap-chip" [title]="qpath" (click)="pickQuickPath(qpath)">
+                                <span class="ellipsis">{{ qpath }}</span>
+                            </button>
+                        </div>
+                        <div *ngIf="preflight?.warningMessage" class="ap-alert" [class.warn]="preflight?.warningKind === 'cross-drive'" [class.info]="preflight?.warningKind !== 'cross-drive'">
+                            <span>{{ preflight?.warningMessage }}</span>
+                            <button *ngIf="preflight?.suggestedLabel" type="button" class="ap-alert-btn" (click)="applySuggestedEnv()">
+                                {{ i18n.text('切到 ' + preflight!.suggestedLabel!, 'Switch to ' + preflight!.suggestedLabel!) }}
+                            </button>
+                        </div>
                     </div>
-                    <p class="dir-hint">{{ projectPathHint }}</p>
+
+                    <div class="ap-section ap-discover-section">
+                        <div class="ap-label-row">
+                            <span class="ap-label">
+                                <span class="ap-step">3</span>{{ i18n.text('从当前环境已有 AI 会话快速发现', 'Discover from Existing AI Sessions') }}
+                                <span *ngIf="discoveredProjects.length" class="ap-tag">{{ discoverCountLabel }}</span>
+                            </span>
+                            <span class="ap-subnote">{{ discoveringProjects ? i18n.text('正在扫描本地 CLI 索引…', 'Scanning local CLI history…') : i18n.text('按最近活跃排序 · 点击填入预检', 'Sorted by most recent · Click to fill') }}</span>
+                        </div>
+                        <div class="ap-discover-search">
+                            <i class="fas fa-search" aria-hidden="true"></i>
+                            <input type="text" [value]="discoverQuery" [disabled]="!discoveredProjects.length" (input)="discoverQuery = $any($event.target).value"
+                                [placeholder]="i18n.text('搜索项目名、路径或 CLI（如 agy / codex）…', 'Filter by name, path or CLI…')"
+                                [attr.aria-label]="i18n.text('搜索自动发现的项目', 'Search discovered projects')">
+                            <button *ngIf="discoverQuery" type="button" class="ap-discover-clear" [attr.aria-label]="i18n.text('清空搜索', 'Clear search')" (click)="discoverQuery = ''">×</button>
+                        </div>
+                        <div class="ap-discover-list">
+                            <p *ngIf="discoveringProjects && !discoveredProjects.length" class="ap-discover-empty quiet">{{ i18n.text('正在读取当前环境的 AI CLI 会话目录…', 'Scanning AI CLI session directories…') }}</p>
+                            <p *ngIf="!discoveringProjects && !discoveredProjects.length" class="ap-discover-empty quiet">{{ i18n.text('当前环境暂未发现历史会话目录，可直接输入或浏览目录添加。', 'No existing AI CLI session folders found in this environment.') }}</p>
+                            <p *ngIf="!discoveringProjects && discoveredProjects.length && !filteredDiscoveredProjects.length" class="ap-discover-empty quiet">{{ i18n.text('没有匹配「' + discoverQuery.trim() + '」的项目目录。', 'No discovered projects match "' + discoverQuery.trim() + '".') }}</p>
+                            <button *ngFor="let item of filteredDiscoveredProjects; trackBy: byDiscoveredDir" type="button" class="ap-discover-item"
+                                [class.selected]="isDiscoveredSelected(item)" (click)="pickDiscoveredProject(item)">
+                                <div class="ap-discover-left">
+                                    <span class="ap-discover-name">
+                                        <span class="ellipsis">{{ item.name }}</span>
+                                        <span *ngIf="item.existingProjectId" class="ap-tag warn">{{ i18n.text('已添加', 'Added') }}</span>
+                                        <span *ngIf="!item.existingProjectId && item.removedProjectId" class="ap-tag accent">{{ i18n.text('曾移除', 'Removed') }}</span>
+                                    </span>
+                                    <span class="ap-discover-path ellipsis">{{ item.directory }}</span>
+                                </div>
+                                <div class="ap-discover-meta">
+                                    <span class="ap-discover-icons">
+                                        <img *ngFor="let cli of item.clis; trackBy: byExec" width="13" height="13" [src]="cli.icon" [alt]="cli.name" [title]="cli.name + ' · ' + cli.count">
+                                    </span>
+                                    <span>{{ item.existingProjectId ? i18n.text('点击定位', 'Locate') : (item.removedProjectId ? i18n.text('点击恢复', 'Restore') : i18n.text(item.totalSessions + ' 条会话', item.totalSessions + ' sessions')) }}</span>
+                                    <span *ngIf="formatDiscoverTime(item.updatedAt) as recentAt" class="ap-discover-time">{{ recentAt }}</span>
+                                </div>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="ap-preflight"
+                        [class.ok]="!preflightLoading && (preflight?.status === 'valid' || preflight?.status === 'removed')"
+                        [class.dup]="!preflightLoading && preflight?.status === 'duplicate'"
+                        [class.err]="!preflightLoading && preflight?.status === 'invalid'">
+                        <div class="ap-preflight-top">
+                            <div class="ap-preflight-badges">
+                                <span *ngIf="preflightLoading" class="status-badge starting"><span class="dot starting" aria-hidden="true"></span>{{ i18n.text('正在校验目录…', 'Validating directory…') }}</span>
+                                <ng-container *ngIf="!preflightLoading">
+                                    <span *ngIf="!preflight || preflight.status === 'empty'" class="status-badge stopped"><span class="dot stopped" aria-hidden="true"></span>{{ i18n.text('请输入或选择项目目录', 'Enter or select a project folder') }}</span>
+                                    <span *ngIf="preflight?.status === 'duplicate'" class="status-badge waiting"><span class="dot waiting" aria-hidden="true"></span>{{ i18n.text('该项目已在工作台中', 'Project already in workbench') }}</span>
+                                    <span *ngIf="preflight?.status === 'removed'" class="status-badge ready"><span class="dot ready" aria-hidden="true"></span>{{ i18n.text('曾从工作台移除，可直接恢复', 'Previously removed · ready to restore') }}</span>
+                                    <span *ngIf="preflight?.status === 'valid'" class="status-badge ready"><span class="dot ready" aria-hidden="true"></span>{{ i18n.text('目录有效', 'Directory valid') }}</span>
+                                    <span *ngIf="preflight?.status === 'invalid'" class="status-badge failed"><span class="dot failed" aria-hidden="true"></span>{{ preflight?.message || i18n.text('目录不可用', 'Invalid directory') }}</span>
+                                    <span *ngIf="preflight && (preflight.status === 'valid' || preflight.status === 'removed' || preflight.status === 'duplicate')" class="ap-tag">{{ projectDistro ? 'WSL · ' + projectDistro : 'PowerShell 7' }}</span>
+                                    <span *ngIf="preflight?.branch" class="ap-tag">{{ preflight!.branch }}</span>
+                                </ng-container>
+                            </div>
+                            <span *ngIf="!preflightLoading && (preflight?.status === 'valid' || preflight?.status === 'removed')" class="ap-subnote">
+                                {{ preflight?.discovered ? i18n.text('将自动导入 ' + preflight!.discovered!.totalSessions + ' 条历史会话（' + preflight!.discovered!.summary + '）', 'Will import ' + preflight!.discovered!.totalSessions + ' sessions (' + preflight!.discovered!.summary + ')') : i18n.text('空项目，添加后可立即启动 AI CLI', 'Empty project · launch any AI CLI right away') }}
+                            </span>
+                        </div>
+                        <div *ngIf="!preflightLoading && (preflight?.status === 'valid' || preflight?.status === 'removed')" class="ap-alias-row">
+                            <span class="quiet">{{ i18n.text('工作台显示名（可选，默认目录名 ', 'Display name (optional, default ') }}<strong>{{ preflight!.folderName }}</strong>{{ i18n.text('）', ')') }}</span>
+                            <input class="ap-alias-input" type="text" maxlength="60" [value]="projectAlias"
+                                (input)="projectAlias = $any($event.target).value" [placeholder]="preflight!.folderName">
+                        </div>
+                    </div>
+                    <p *ngIf="error" class="error" role="alert">{{ error }}</p>
                 </div>
-                <p *ngIf="error" class="error" role="alert">{{ error }}</p>
-                <div class="action-row">
-                    <button type="button" (click)="projectDialog.close()">{{ i18n.text('取消', 'Cancel') }}</button>
-                    <button class="primary" type="submit" [disabled]="busy || pickingDirectory || !projectPath.trim()">{{ i18n.text('添加', 'Add') }}</button>
+
+                <div class="ap-footer">
+                    <span class="ap-subnote">{{ i18n.text('仅在本地只读扫描 CLI 会话日志，不改动项目源码。', 'Read-only local scan of CLI session logs.') }}</span>
+                    <div class="ap-footer-actions">
+                        <button type="button" (click)="projectDialog.close()">{{ i18n.text('取消', 'Cancel') }}</button>
+                        <button class="primary" type="submit" [disabled]="!canSubmitProject">{{ projectSubmitLabel }}</button>
+                    </div>
                 </div>
             </form>
         </dialog>
@@ -502,53 +798,97 @@ const theme = `
             <button *ngIf="canViewPrompts" type="button" class="view-prompts" (click)="viewPrompts()"><i class="fas fa-history" aria-hidden="true"></i>{{ i18n.text('查看历史提示词', 'View Prompt History') }}</button>
             <button *ngIf="!actionGroup" type="button" class="remove-item" (click)="removeAction()"><i class="fas fa-minus-circle" aria-hidden="true"></i>{{ actionSession ? i18n.text('从工作台移除会话', 'Remove Session from Workbench') : i18n.text('从工作台移除项目', 'Remove Project from Workbench') }}</button>
         </div>
-        <dialog #taskDialog [attr.aria-label]="i18n.text('启动 Codex', 'Launch Codex')">
+        <dialog #taskDialog class="oneai-modal task-dialog" [attr.aria-label]="i18n.text('启动 Codex', 'Launch Codex')">
             <form (submit)="saveTask($event, taskName.value)">
-                <h2>{{ i18n.text('启动 Codex', 'Launch Codex') }}</h2><span *ngIf="project" class="quiet ellipsis">{{ project.name }} · {{ environment(project) }}</span>
-                <label>{{ i18n.text('Codex 账号', 'Codex Account') }}
-                    <button #accountTrigger type="button" class="cselect-trigger account-select"
-                        [attr.aria-expanded]="accountMenuOpen" (click)="toggleAccountMenu(accountTrigger, $event)">
-                        <span class="ellipsis">{{ selectedAccountName }}</span>
-                        <i class="fas fa-angle-down" aria-hidden="true"></i>
-                    </button>
-                </label>
-                <div *ngIf="accountMenuOpen" class="cselect-popover" role="listbox"
-                    [style.left.px]="accountMenuLeft" [style.top.px]="accountMenuTop" [style.width.px]="accountMenuWidth"
-                    (click)="$event.stopPropagation()">
-                    <button type="button" class="cselect-option" [class.selected]="accountId === 'default'" (click)="selectAccount('default')">
-                        <span>{{ i18n.text('默认账号', 'Default account') }}</span><span style="color:var(--oneai-accent)">{{ accountId === 'default' ? '✓' : '' }}</span>
-                    </button>
-                    <button *ngFor="let item of accountOptions; trackBy: byId" type="button" class="cselect-option"
-                        [class.selected]="accountId === item.id" (click)="selectAccount(item.id)">
-                        <span class="ellipsis">{{ item.name }}</span><span style="color:var(--oneai-accent)">{{ accountId === item.id ? '✓' : '' }}</span>
-                    </button>
+                <div class="ap-header">
+                    <div class="ap-header-left">
+                        <span class="ap-header-icon" aria-hidden="true"><i class="fas fa-play"></i></span>
+                        <div class="ap-header-title">
+                            <h2>{{ i18n.text('启动 Codex', 'Launch Codex') }}</h2>
+                            <span *ngIf="project" class="quiet ellipsis">{{ project.name }} · {{ environment(project) }}</span>
+                        </div>
+                    </div>
+                    <button type="button" class="dialog-close" [attr.aria-label]="i18n.text('关闭', 'Close')" (click)="taskDialog.close()">×</button>
                 </div>
-                <label>{{ i18n.text('任务名称', 'Task Name') }}<input #taskName [placeholder]="i18n.text('默认使用 Codex', 'Defaults to Codex')" maxlength="60"></label>
-                <p *ngIf="error" class="error" role="alert">{{ error }}</p>
-                <div class="action-row"><button type="button" (click)="taskDialog.close()">{{ i18n.text('取消', 'Cancel') }}</button><button class="primary" type="submit">{{ i18n.text('启动', 'Launch') }}</button></div>
+                <div class="ap-body">
+                    <div class="ap-section">
+                        <span class="ap-label">{{ i18n.text('Codex 账号 / 数据目录', 'Codex Account') }}</span>
+                        <button #accountTrigger type="button" class="cselect-trigger account-select"
+                            [attr.aria-expanded]="accountMenuOpen" (click)="toggleAccountMenu(accountTrigger, $event)">
+                            <span class="ellipsis">{{ selectedAccountName }}</span>
+                            <i class="fas fa-angle-down" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                    <div *ngIf="accountMenuOpen" class="cselect-popover" role="listbox"
+                        [style.left.px]="accountMenuLeft" [style.top.px]="accountMenuTop" [style.width.px]="accountMenuWidth"
+                        (click)="$event.stopPropagation()">
+                        <button type="button" class="cselect-option" [class.selected]="accountId === 'default'" (click)="selectAccount('default')">
+                            <span>{{ i18n.text('默认账号', 'Default account') }}</span><span style="color:var(--oneai-accent)">{{ accountId === 'default' ? '✓' : '' }}</span>
+                        </button>
+                        <button *ngFor="let item of accountOptions; trackBy: byId" type="button" class="cselect-option"
+                            [class.selected]="accountId === item.id" (click)="selectAccount(item.id)">
+                            <span class="ellipsis">{{ item.name }}</span><span style="color:var(--oneai-accent)">{{ accountId === item.id ? '✓' : '' }}</span>
+                        </button>
+                    </div>
+                    <div class="ap-section">
+                        <label class="ap-label" for="oneai-codex-task-name">{{ i18n.text('任务名称（可选）', 'Task Name (Optional)') }}</label>
+                        <div class="rename-input-wrap">
+                            <input #taskName id="oneai-codex-task-name" [placeholder]="i18n.text('默认使用 Codex', 'Defaults to Codex')" maxlength="60">
+                        </div>
+                    </div>
+                    <p *ngIf="error" class="error" role="alert">{{ error }}</p>
+                </div>
+                <div class="ap-footer">
+                    <span></span>
+                    <div class="ap-footer-actions">
+                        <button type="button" (click)="taskDialog.close()">{{ i18n.text('取消', 'Cancel') }}</button>
+                        <button class="primary" type="submit">{{ i18n.text('启动会话', 'Launch') }}</button>
+                    </div>
+                </div>
             </form>
         </dialog>
-        <dialog #renameDialog class="add-project-dialog" [attr.aria-label]="i18n.text('重命名会话', 'Rename Session')" (click)="dismissRenameDialog($event)" (close)="onRenameDialogClose()">
+        <dialog #renameDialog class="oneai-modal rename-dialog" [attr.aria-label]="i18n.text('重命名会话', 'Rename Session')" (click)="dismissRenameDialog($event)" (close)="onRenameDialogClose()">
             <form (submit)="saveRename($event)">
-                <div class="modal-head">
-                    <div class="modal-title-group">
-                        <h2>{{ i18n.text('重命名会话', 'Rename Session') }}</h2>
-                        <span *ngIf="renameSubtitle" class="quiet ellipsis">{{ renameSubtitle }}</span>
+                <div class="ap-header">
+                    <div class="ap-header-left">
+                        <span class="ap-header-icon" aria-hidden="true">
+                            <img *ngIf="renameCliIcon; else renamePenIcon" width="16" height="16" [src]="renameCliIcon" alt="">
+                            <ng-template #renamePenIcon><i class="fas fa-pen"></i></ng-template>
+                        </span>
+                        <div class="ap-header-title">
+                            <h2>{{ i18n.text('重命名会话', 'Rename Session') }}</h2>
+                            <span *ngIf="renameSubtitle" class="quiet ellipsis">{{ renameSubtitle }}</span>
+                        </div>
                     </div>
                     <button type="button" class="dialog-close" [attr.aria-label]="i18n.text('关闭', 'Close')" (click)="renameDialog.close()">×</button>
                 </div>
-                <div class="field-group">
-                    <label class="field-label" for="oneai-session-rename">{{ i18n.text('会话名称', 'Session Name') }}</label>
-                    <input #renameInput id="oneai-session-rename" type="text" required maxlength="120" [value]="renameValue"
-                        (input)="renameValue = $any($event.target).value" [placeholder]="i18n.text('输入新的会话名称', 'Enter a new session name')">
-                    <p class="dir-hint">{{ i18n.text('仅在工作台与 Tabby 标签页生效，不修改底层 AI CLI 原始会话文件。', 'Applies to the Workbench and Tabby tab title without modifying native CLI session files.') }}</p>
+                <div class="ap-body">
+                    <div class="ap-section">
+                        <div class="ap-label-row">
+                            <label class="ap-label" for="oneai-session-rename">{{ i18n.text('会话名称', 'Session Name') }}</label>
+                            <span class="rename-count">{{ renameValue.trim().length }} / 120</span>
+                        </div>
+                        <div class="rename-input-wrap">
+                            <input #renameInput id="oneai-session-rename" type="text" required maxlength="120" [value]="renameValue"
+                                (input)="renameValue = $any($event.target).value" [placeholder]="i18n.text('输入新的会话名称', 'Enter a new session name')">
+                            <button *ngIf="renameValue" type="button" class="rename-clear-btn" [attr.aria-label]="i18n.text('清空', 'Clear')" (click)="clearRenameInput()">×</button>
+                        </div>
+                    </div>
+                    <div class="rename-note">
+                        <i class="fas fa-info-circle" aria-hidden="true"></i>
+                        <span>{{ i18n.text('仅在工作台与 Tabby 标签页生效，不修改底层 AI CLI 原始会话文件。', 'Applies to the Workbench and Tabby tab title without modifying native CLI session files.') }}</span>
+                    </div>
+                    <p *ngIf="renameError" class="error" role="alert">{{ renameError }}</p>
                 </div>
-                <p *ngIf="renameError" class="error" role="alert">{{ renameError }}</p>
-                <div class="action-row">
-                    <button *ngIf="renameCanReset" type="button" (click)="resetRename()">{{ i18n.text('恢复默认名称', 'Reset Name') }}</button>
-                    <span *ngIf="renameCanReset" class="action-spacer"></span>
-                    <button type="button" (click)="renameDialog.close()">{{ i18n.text('取消', 'Cancel') }}</button>
-                    <button class="primary" type="submit" [disabled]="!renameValue.trim()">{{ i18n.text('保存', 'Save') }}</button>
+                <div class="ap-footer">
+                    <button *ngIf="renameCanReset; else renameFooterSpacer" type="button" class="ap-reset-btn" (click)="resetRename()">
+                        <i class="fas fa-undo" aria-hidden="true"></i> {{ i18n.text('恢复默认名称', 'Reset Name') }}
+                    </button>
+                    <ng-template #renameFooterSpacer><span></span></ng-template>
+                    <div class="ap-footer-actions">
+                        <button type="button" (click)="renameDialog.close()">{{ i18n.text('取消', 'Cancel') }}</button>
+                        <button class="primary" type="submit" [disabled]="!renameValue.trim()">{{ i18n.text('保存名称', 'Save') }}</button>
+                    </div>
                 </div>
             </form>
         </dialog>
@@ -575,6 +915,7 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
     private renameProject?: Project;
     renameValue = '';
     renameSubtitle = '';
+    renameCliIcon = '';
     renameCanReset = false;
     renameError = '';
     width = this.initialWidth();
@@ -592,10 +933,24 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
     historyErrorProject?: string;
     private readonly groupFoldOverride = new Map<string, boolean>();
     private readonly visibleSessions = new Map<string, number>();
+    private readonly refreshingGitIds = new Set<string>();
     folderError = '';
     projectDistros: string[] = [];
     projectDistro?: string;
     projectPath = '';
+    projectAlias = '';
+    projectQuickPaths: string[] = [];
+    discoveredProjects: DiscoveredProject[] = [];
+    discoverQuery = '';
+    discoveringProjects = false;
+    preflight?: ProjectCandidateReport;
+    preflightLoading = false;
+    private readonly projectDrafts = new Map<string, string>();
+    private readonly projectCliCounts = new Map<string, number>();
+    private discoverSeq = 0;
+    private preflightSeq = 0;
+    private preflightTimer?: ReturnType<typeof setTimeout>;
+    private static readonly addProjectEnvKey = 'tabby-oneai.add-project-env.v1';
     error = '';
     project?: Project;
     accountId = defaultAccount;
@@ -609,6 +964,7 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
     readonly byId = (_: number, item: { id: string }) => item.id;
     readonly byExec = (_: number, item: { executable: string }) => item.executable;
     readonly byValue = (_: number, value: string) => value;
+    readonly byDiscoveredDir = (_: number, item: DiscoveredProject) => item.directory;
     readonly terminalIcon = terminalIconSource;
     readonly version = pluginVersion;
     readonly cliBrand = cliBrand;
@@ -635,6 +991,7 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
         this.langSubscription?.unsubscribe();
         this.treeScrollDispose?.();
         this.treeScrollDispose = undefined;
+        if (this.preflightTimer) clearTimeout(this.preflightTimer);
     }
 
     private setupTreeScrollbar(): void {
@@ -702,21 +1059,189 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
                 window.addEventListener('pointerup', activeUp);
             };
 
+            const pulseCache = new WeakMap<Element, { sig: string; anims: Animation[] }>();
+            const activePulseAnims = new Set<Animation>();
+            const measurePath = typeof document !== 'undefined' && typeof document.createElementNS === 'function'
+                ? document.createElementNS('http://www.w3.org/2000/svg', 'path')
+                : undefined;
+            const exactLen = (d: string, fallback: number) => {
+                if (!measurePath) return fallback;
+                try {
+                    measurePath.setAttribute('d', d);
+                    const total = measurePath.getTotalLength();
+                    return Number.isFinite(total) && total > 0 ? total : fallback;
+                } catch {
+                    return fallback;
+                }
+            };
+            const clearBodyPulses = (body: Element, layer: Element) => {
+                const prev = pulseCache.get(body);
+                if (prev) {
+                    for (const anim of prev.anims) {
+                        try { anim.cancel(); } catch {}
+                        activePulseAnims.delete(anim);
+                    }
+                    pulseCache.delete(body);
+                }
+                if (layer.childNodes.length) layer.textContent = '';
+            };
+            const syncRunningPulses = () => {
+                const reduced = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+                    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                const bodies = tree.querySelectorAll('.project-body');
+                const hidden = typeof document !== 'undefined' && Boolean(document.hidden);
+                const speed = 78;
+                const pauseSec = 0.5;
+                const r = 6;
+                bodies.forEach(body => {
+                    const layer = body.querySelector(':scope > .project-run-layer');
+                    if (!layer) return;
+                    if (reduced) {
+                        clearBodyPulses(body, layer);
+                        return;
+                    }
+                    const runningClis = body.querySelectorAll('.cli-node.has-running-cli');
+                    if (!runningClis.length) {
+                        if (pulseCache.has(body)) clearBodyPulses(body, layer);
+                        return;
+                    }
+                    const bodyRect = body.getBoundingClientRect();
+                    if (!bodyRect.height) return;
+                    const gitAnchor = body.querySelector(':scope > .project-git-bar .git-anchor');
+                    const anchorRect = gitAnchor?.getBoundingClientRect();
+                    const x1 = anchorRect ? (anchorRect.left - bodyRect.left + anchorRect.width / 2) : 14.5;
+                    const y0 = anchorRect ? (anchorRect.top - bodyRect.top + anchorRect.height / 2) : 0;
+                    const paths: { d: string; len: number }[] = [];
+                    runningClis.forEach(cliNode => {
+                        const cliHead = cliNode.querySelector(':scope > .cli-node-title');
+                        if (!cliHead) return;
+                        const cliRect = cliHead.getBoundingClientRect();
+                        const yCli = cliRect.top - bodyRect.top + 13.75;
+                        const runningSessions = cliNode.querySelectorAll(':scope > .cli-sessions > .leaf.is-running-node');
+                        if (!runningSessions.length) {
+                            const d = `M ${x1.toFixed(2)} ${y0.toFixed(2)} L ${x1.toFixed(2)} ${(yCli - r).toFixed(2)} Q ${x1.toFixed(2)} ${yCli.toFixed(2)} ${(x1 + r).toFixed(2)} ${yCli.toFixed(2)} L ${(x1 + 10.5).toFixed(2)} ${yCli.toFixed(2)}`;
+                            paths.push({ d, len: exactLen(d, Math.max(24, (yCli - y0) + 10.5)) });
+                            return;
+                        }
+                        const cliSessions = cliNode.querySelector(':scope > .cli-sessions');
+                        const x2 = cliSessions ? (cliSessions.getBoundingClientRect().left - bodyRect.left + 0.75) : (x1 + 24.25);
+                        runningSessions.forEach(sessNode => {
+                            const sessRect = sessNode.getBoundingClientRect();
+                            const ySess = sessRect.top - bodyRect.top + 14.75;
+                            const r2 = Math.min(r, Math.max(3, (ySess - yCli) / 3));
+                            const d = [
+                                `M ${x1.toFixed(2)} ${y0.toFixed(2)}`,
+                                `L ${x1.toFixed(2)} ${(yCli - r).toFixed(2)}`,
+                                `Q ${x1.toFixed(2)} ${yCli.toFixed(2)} ${(x1 + r).toFixed(2)} ${yCli.toFixed(2)}`,
+                                `L ${(x2 - r2).toFixed(2)} ${yCli.toFixed(2)}`,
+                                `Q ${x2.toFixed(2)} ${yCli.toFixed(2)} ${x2.toFixed(2)} ${(yCli + r2).toFixed(2)}`,
+                                `L ${x2.toFixed(2)} ${(ySess - r).toFixed(2)}`,
+                                `Q ${x2.toFixed(2)} ${ySess.toFixed(2)} ${(x2 + r).toFixed(2)} ${ySess.toFixed(2)}`,
+                                `L ${(x2 + 11).toFixed(2)} ${ySess.toFixed(2)}`,
+                            ].join(' ');
+                            paths.push({ d, len: exactLen(d, Math.max(30, (yCli - y0) + (x2 - x1) + (ySess - yCli) + 11)) });
+                        });
+                    });
+                    if (!paths.length) {
+                        if (pulseCache.has(body)) clearBodyPulses(body, layer);
+                        return;
+                    }
+                    const sig = paths.map(p => p.d).join('|');
+                    if (pulseCache.get(body)?.sig === sig) return;
+                    clearBodyPulses(body, layer);
+                    const maxLen = Math.max(...paths.map(p => p.len));
+                    const cycleSec = Math.max(1.6, maxLen / speed + pauseSec);
+                    const startAt = typeof document !== 'undefined' && typeof document.timeline?.currentTime === 'number'
+                        ? document.timeline.currentTime
+                        : 0;
+                    const anims: Animation[] = [];
+                    for (const { d, len } of paths) {
+                        const dot = document.createElement('span');
+                        dot.className = 'tree-run-pulse';
+                        // Inline styles bypass Angular ViewEncapsulation (_ngcontent-*) for dynamically created nodes.
+                        Object.assign(dot.style, {
+                            position: 'absolute',
+                            left: '0',
+                            top: '0',
+                            width: '14px',
+                            height: '2.5px',
+                            borderRadius: '999px',
+                            background: 'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--oneai-accent) 88%, transparent) 52%, #cbe6fb 100%)',
+                            boxShadow: '0 0 6px 1px color-mix(in srgb, var(--oneai-accent) 72%, transparent)',
+                            offsetPath: `path("${d}")`,
+                            offsetRotate: 'auto',
+                            pointerEvents: 'none',
+                            willChange: 'offset-distance, opacity',
+                        });
+                        layer.appendChild(dot);
+                        if (typeof dot.animate === 'function') {
+                            const endFrac = Math.min(0.95, (len / speed) / cycleSec);
+                            const fadeIn = Math.min(0.06, endFrac * 0.22);
+                            const fadeOutStart = Math.max(fadeIn + 0.01, endFrac - Math.min(0.08, endFrac * 0.18));
+                            const anim = dot.animate([
+                                { offsetDistance: '0%', opacity: 0, offset: 0 },
+                                { offsetDistance: `${((fadeIn / endFrac) * 100).toFixed(2)}%`, opacity: 0.96, offset: fadeIn },
+                                { offsetDistance: `${((fadeOutStart / endFrac) * 100).toFixed(2)}%`, opacity: 0.92, offset: fadeOutStart },
+                                { offsetDistance: '100%', opacity: 0, offset: endFrac },
+                                { offsetDistance: '100%', opacity: 0, offset: 1 },
+                            ], { duration: cycleSec * 1000, iterations: Infinity, easing: 'linear' });
+                            anim.startTime = startAt;
+                            if (hidden) anim.pause();
+                            anims.push(anim);
+                            activePulseAnims.add(anim);
+                        }
+                    }
+                    pulseCache.set(body, { sig, anims });
+                });
+            };
+            const onVisibility = () => {
+                const hidden = typeof document !== 'undefined' && Boolean(document.hidden);
+                for (const anim of activePulseAnims) {
+                    try { if (hidden) anim.pause(); else anim.play(); } catch {}
+                }
+            };
+            if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+                document.addEventListener('visibilitychange', onVisibility);
+            }
+            let pulseRafId: number | undefined;
+            const scheduleSyncWithPulses = () => {
+                scheduleSync();
+                if (pulseRafId === undefined) {
+                    pulseRafId = requestAnimationFrame(() => {
+                        pulseRafId = undefined;
+                        syncRunningPulses();
+                    });
+                }
+            };
+
             tree.addEventListener('scroll', onScroll, { passive: true });
             thumb.addEventListener('pointerdown', onPointerDown);
-            const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleSync) : undefined;
+            const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleSyncWithPulses) : undefined;
             resizeObserver?.observe(tree);
-            const mutationObserver = typeof MutationObserver !== 'undefined' ? new MutationObserver(scheduleSync) : undefined;
-            mutationObserver?.observe(tree, { childList: true, subtree: true });
-            scheduleSync();
+            const mutationObserver = typeof MutationObserver !== 'undefined'
+                ? new MutationObserver(records => {
+                    if (records.every(rec => rec.target instanceof Element && Boolean(rec.target.closest('.project-run-layer')))) return;
+                    scheduleSyncWithPulses();
+                })
+                : undefined;
+            mutationObserver?.observe(tree, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+            scheduleSyncWithPulses();
 
             this.treeScrollDispose = () => {
                 tree.removeEventListener('scroll', onScroll);
                 thumb.removeEventListener('pointerdown', onPointerDown);
+                if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+                    document.removeEventListener('visibilitychange', onVisibility);
+                }
+                for (const anim of activePulseAnims) {
+                    try { anim.cancel(); } catch {}
+                }
+                activePulseAnims.clear();
                 if (activeMove) window.removeEventListener('pointermove', activeMove);
                 if (activeUp) window.removeEventListener('pointerup', activeUp);
                 if (hideTimer) clearTimeout(hideTimer);
                 if (rafId !== undefined) cancelAnimationFrame(rafId);
+                if (pulseRafId !== undefined) cancelAnimationFrame(pulseRafId);
                 resizeObserver?.disconnect();
                 mutationObserver?.disconnect();
             };
@@ -776,10 +1301,10 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
         this.actionsMenu.nativeElement.hidePopover();
     }
 
-    groupsFor(project: Project) {
+    groupsFor(project: Project, projectIndex = 1) {
         const today = new Date().setHours(0, 0, 0, 0);
         const query = this.treeQuery.trim().toLowerCase();
-        const cacheKey = `${this.workspace.treeVersion}|${this.localTreeVersion}|${this.i18n.lang}|${today}|${query}`;
+        const cacheKey = `${this.workspace.treeVersion}|${this.localTreeVersion}|${this.i18n.lang}|${today}|${query}|${projectIndex}`;
         const hit = this.cachedGroups.get(project.id);
         if (hit && hit.key === cacheKey) return hit.groups;
         const projectMatch = !query || project.name.toLowerCase().includes(query);
@@ -797,7 +1322,7 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
         for (const task of this.workspace.tasksFor(project)) groupFor(task.executable).tasks.push(task);
         for (const entry of this.workspace.recentFor(project) ?? []) groupFor(entry.cli?.executable ?? 'codex').history.push(entry);
         const priority = ['working', 'waiting', 'error', 'failed', 'starting', 'ready', 'online', 'dormant'];
-        const computed = [...groups.values()].map(group => {
+        const prepared = [...groups.values()].map(group => {
             const task = priority.map(status => group.tasks.find(item => statusDisplay(item) === status)).find(Boolean);
             const allRows: { id: string; title: string; time: number; task?: Task; entry?: HistoryEntry }[] = [];
             for (const item of [...group.tasks].reverse()) allRows.push({ id: item.id, title: item.name, time: this.workspace.sessionUpdatedAt(project, item), task: item });
@@ -808,7 +1333,12 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
             const rows = projectMatch || cliMatch
                 ? allRows
                 : allRows.filter(row => row.title.toLowerCase().includes(query));
-            const limit = this.visibleSessions.get(group.id) ?? 2;
+            return { group, task, latestTime, rows };
+        }).sort((left, right) => right.latestTime - left.latestTime)
+            .filter(item => !query || projectMatch || item.group.name.toLowerCase().includes(query) || item.rows.length > 0);
+        const computed = prepared.map(({ group, task, latestTime, rows }, groupIndex) => {
+            const defaultLimit = projectIndex === 0 && groupIndex === 0 ? 2 : 1;
+            const limit = this.visibleSessions.get(group.id) ?? defaultLimit;
             return {
                 ...group,
                 latestTime,
@@ -817,10 +1347,9 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
                 limit,
                 rows: rows.slice(0, limit).map(row => ({ ...row, dateFormat: row.time >= today ? 'HH:mm' : 'MM-dd' })),
                 more: rows.length > limit || Boolean(group.executable && this.workspace.hasMoreHistory(project, group.executable)),
-                canCollapse: limit > 2,
+                canCollapse: limit > defaultLimit,
             };
-        }).sort((left, right) => right.latestTime - left.latestTime)
-            .filter(group => !query || projectMatch || group.name.toLowerCase().includes(query) || group.rows.length > 0);
+        });
         this.cachedGroups.set(project.id, { key: cacheKey, groups: computed });
         return computed;
     }
@@ -890,6 +1419,54 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
         if (session) this.navigation.open(page, session);
     }
 
+    isActiveProject(project: Project): boolean {
+        return this.workspace.selected?.projectId === project.id;
+    }
+
+    gitStatusFor(project: Project): GitStatus | undefined {
+        return this.workspace.gitStates.get(project.id);
+    }
+
+    hasProjectGitActivity(project: Project): boolean {
+        const git = this.gitStatusFor(project);
+        return Boolean(git && (git.changed > 0 || git.ahead > 0 || git.behind > 0));
+    }
+
+    gitRowLabel(git: GitStatus): string {
+        if (git.changed > 0) return 'Git';
+        if (git.ahead > 0) return this.i18n.text('Git 待推送', 'Git Ahead');
+        return this.i18n.text('Git 落后', 'Git Behind');
+    }
+
+    branchTitle(project: Project, branch: string): string {
+        const git = this.gitStatusFor(project);
+        if (!git) return branch;
+        const parts = [branch];
+        if (git.changed > 0) {
+            const diff = (git.added || git.deleted) ? ` (+${git.added} -${git.deleted})` : '';
+            parts.push(this.i18n.text(`${git.changed} 个改动文件${diff}`, `${git.changed} changed${diff}`));
+        }
+        if (git.ahead > 0) parts.push(this.i18n.text(`待推送 ${git.ahead}`, `${git.ahead} ahead`));
+        if (git.behind > 0) parts.push(this.i18n.text(`落后 ${git.behind}`, `${git.behind} behind`));
+        return parts.join(' · ');
+    }
+
+    isRefreshingGit(project: Project): boolean {
+        return this.refreshingGitIds.has(project.id);
+    }
+
+    refreshGit(event: MouseEvent, project: Project): void {
+        event.preventDefault();
+        event.stopPropagation();
+        if (this.refreshingGitIds.has(project.id)) return;
+        this.refreshingGitIds.add(project.id);
+        this.cdr.markForCheck();
+        void this.workspace.refreshProjectGit(project, 0).finally(() => {
+            this.refreshingGitIds.delete(project.id);
+            this.cdr.markForCheck();
+        });
+    }
+
     get projectPathPlaceholder(): string {
         return this.projectDistro
             ? '/home/user/project'
@@ -899,14 +1476,188 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
     get projectPathHint(): string {
         if (this.projectDistro) {
             return this.i18n.text(
-                `可手动输入 Linux 路径（自动将 \\ 转为 /）或 \\\\wsl.localhost\\${this.projectDistro}\\...，也可点「选择目录…」在资源管理器中选择。`,
-                `Enter a Linux path (\\ converts to / automatically) or \\\\wsl.localhost\\${this.projectDistro}\\..., or click Browse… to pick a folder.`,
+                '支持粘贴 Linux 路径或 \\\\wsl.localhost\\ 路径',
+                'Supports Linux paths or \\\\wsl.localhost\\ paths',
             );
         }
         return this.i18n.text(
-            '可手动输入 Windows 目录，或点击右侧「选择目录…」打开系统文件夹窗口。',
-            'Enter a Windows folder path, or click Browse… to pick via the system dialog.',
+            '支持粘贴 Windows 目录路径',
+            'Supports Windows directory paths',
         );
+    }
+
+    get canSubmitProject(): boolean {
+        if (this.busy || this.pickingDirectory || this.preflightLoading) return false;
+        const status = this.preflight?.status;
+        return status === 'valid' || status === 'duplicate' || status === 'removed';
+    }
+
+    get projectSubmitLabel(): string {
+        if (this.busy) return this.i18n.text('处理中…', 'Working…');
+        if (this.preflight?.status === 'duplicate') return this.i18n.text('定位到该项目', 'Locate Project');
+        if (this.preflight?.status === 'removed') return this.i18n.text('恢复该项目', 'Restore Project');
+        if (this.preflight?.discovered?.totalSessions) return this.i18n.text('添加并导入会话', 'Add & Import Sessions');
+        return this.i18n.text('添加项目', 'Add Project');
+    }
+
+    envCliCountLabel(distro?: string): string {
+        const key = distro ?? '';
+        const count = this.projectCliCounts.get(key);
+        if (count === undefined) return '';
+        return `${count} CLI`;
+    }
+
+    private cachedDiscoverSource?: DiscoveredProject[];
+    private cachedDiscoverQuery = '';
+    private cachedDiscoverResult: DiscoveredProject[] = [];
+
+    get filteredDiscoveredProjects(): DiscoveredProject[] {
+        const q = this.discoverQuery.trim().toLowerCase();
+        if (this.cachedDiscoverSource === this.discoveredProjects && this.cachedDiscoverQuery === q) {
+            return this.cachedDiscoverResult;
+        }
+        this.cachedDiscoverSource = this.discoveredProjects;
+        this.cachedDiscoverQuery = q;
+        this.cachedDiscoverResult = !q
+            ? this.discoveredProjects
+            : this.discoveredProjects.filter(item =>
+                item.name.toLowerCase().includes(q)
+                || item.directory.toLowerCase().includes(q)
+                || item.clis.some(cli => cli.name.toLowerCase().includes(q) || cli.executable.toLowerCase().includes(q)));
+        return this.cachedDiscoverResult;
+    }
+
+    get discoverCountLabel(): string {
+        const total = this.discoveredProjects.length;
+        if (!this.discoverQuery.trim()) return this.i18n.text(`${total} 个`, `${total}`);
+        return `${this.filteredDiscoveredProjects.length} / ${total}`;
+    }
+
+    formatDiscoverTime(at?: number): string {
+        if (!at || !Number.isFinite(at) || at <= 0) return '';
+        const d = new Date(at);
+        const now = new Date();
+        const pad = (n: number) => String(n).padStart(2, '0');
+        if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) {
+            return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        }
+        if (d.getFullYear() === now.getFullYear()) {
+            return `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+        }
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+    }
+
+    isDiscoveredSelected(item: DiscoveredProject): boolean {
+        const current = this.preflight?.normalizedPath || this.projectPath.trim();
+        if (!current) return false;
+        return this.projectDistro ? current === item.directory : current.toLowerCase() === item.directory.toLowerCase();
+    }
+
+    private rememberProjectEnv(distro?: string): void {
+        try {
+            localStorage.setItem(ProjectsComponent.addProjectEnvKey, distro ? `wsl:${distro}` : 'ps7');
+        } catch { /* Storage can be unavailable. */ }
+    }
+
+    private initialProjectEnv(availableDistros: string[]): string | undefined {
+        try {
+            const saved = localStorage.getItem(ProjectsComponent.addProjectEnvKey);
+            if (saved === 'ps7') return undefined;
+            if (saved?.startsWith('wsl:')) {
+                const name = saved.slice(4);
+                if (name) return availableDistros.find(d => d.toLowerCase() === name.toLowerCase()) ?? name;
+            }
+        } catch { /* Ignore storage errors. */ }
+        const activeProject = this.workspace.selected ? this.workspace.projectFor(this.workspace.selected) : undefined;
+        return activeProject?.distro;
+    }
+
+    private refreshEnvCliCounts(distros: string[]): void {
+        const targets: (string | undefined)[] = [undefined, ...distros];
+        for (const distro of targets) {
+            const key = distro ?? '';
+            const cached = this.workspace.cachedCli(distro);
+            if (cached) this.projectCliCounts.set(key, cached.length);
+            void this.workspace.availableCli(distro).then(list => {
+                this.projectCliCounts.set(key, list.length);
+                if (this.projectDialog.nativeElement.open) this.cdr.markForCheck();
+            }).catch(() => undefined);
+        }
+    }
+
+    private async loadEnvContext(distro?: string): Promise<void> {
+        const seq = ++this.discoverSeq;
+        this.discoveringProjects = true;
+        this.discoveredProjects = [];
+        this.discoverQuery = '';
+        this.projectQuickPaths = [];
+        this.cdr.markForCheck();
+
+        const pathApi = distro ? posix : win32;
+        const parentSet = new Set<string>();
+        const quickList: string[] = [];
+        const addQuick = (dir?: string) => {
+            const trimmed = dir?.trim();
+            if (!trimmed) return;
+            const key = distro ? trimmed : trimmed.toLowerCase();
+            if (parentSet.has(key)) return;
+            parentSet.add(key);
+            quickList.push(trimmed);
+        };
+
+        const [home, found] = await Promise.all([
+            this.workspace.runtimeHome(distro).catch(() => ''),
+            this.workspace.discoverProjects(distro).catch(() => [] as DiscoveredProject[]),
+        ]);
+        if (seq !== this.discoverSeq || !this.projectDialog.nativeElement.open) return;
+
+        for (const project of this.workspace.projects) {
+            if (project.distro?.toLowerCase() !== distro?.toLowerCase()) continue;
+            const parent = pathApi.dirname(project.directory);
+            if (parent && parent !== project.directory && parent !== '/' && !/^[a-zA-Z]:\\$/.test(parent)) {
+                addQuick(parent);
+            }
+            if (quickList.length >= 2) break;
+        }
+        if (home) addQuick(home);
+        if (found[0]) {
+            const firstParent = pathApi.dirname(found[0].directory);
+            if (firstParent && firstParent !== '/' && !/^[a-zA-Z]:\\$/.test(firstParent)) addQuick(firstParent);
+        }
+
+        this.projectQuickPaths = quickList.slice(0, 3);
+        this.discoveredProjects = found;
+        this.discoveringProjects = false;
+        this.cdr.markForCheck();
+        if (this.projectPath.trim()) this.schedulePreflight(0);
+    }
+
+    private schedulePreflight(delayMs = 220): void {
+        if (this.preflightTimer) clearTimeout(this.preflightTimer);
+        const raw = this.projectPath;
+        if (!raw.trim()) {
+            this.preflightSeq++;
+            this.preflightLoading = false;
+            this.preflight = { rawPath: '', normalizedPath: '', distro: this.projectDistro, folderName: '', status: 'empty' };
+            this.cdr.markForCheck();
+            return;
+        }
+        this.preflightLoading = true;
+        this.cdr.markForCheck();
+        const run = async () => {
+            const seq = ++this.preflightSeq;
+            const distro = this.projectDistro;
+            const report = await this.workspace.inspectProjectCandidate(raw, distro, this.discoveredProjects);
+            if (seq !== this.preflightSeq || !this.projectDialog.nativeElement.open) return;
+            this.preflightLoading = false;
+            this.preflight = report;
+            this.cdr.markForCheck();
+        };
+        if (delayMs <= 0) {
+            void run();
+        } else {
+            this.preflightTimer = setTimeout(() => { void run(); }, delayMs);
+        }
     }
 
     openAddProjectDialog(): void {
@@ -914,16 +1665,23 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
         this.folderError = '';
         this.error = '';
         this.pickingDirectory = false;
-        this.projectDistro = undefined;
-        this.projectPath = '';
-        if (this.projectDirectoryInput) this.projectDirectoryInput.nativeElement.value = '';
+        this.projectDrafts.clear();
+        this.projectAlias = '';
         const existing = [...new Set(this.workspace.projects.map(item => item.distro).filter((item): item is string => Boolean(item)))];
-        this.projectDistros = existing;
+        const initialDistro = this.initialProjectEnv(existing);
+        this.projectDistros = initialDistro && !existing.includes(initialDistro) ? [initialDistro, ...existing] : existing;
+        this.projectDistro = initialDistro;
+        this.projectPath = '';
+        this.preflight = { rawPath: '', normalizedPath: '', distro: initialDistro, folderName: '', status: 'empty' };
+        this.preflightLoading = false;
+        if (this.projectDirectoryInput) this.projectDirectoryInput.nativeElement.value = '';
         const dialog = this.projectDialog.nativeElement;
         if (!dialog.isConnected) return;
         try {
             if (!dialog.open) dialog.showModal();
         } catch { return; }
+        this.refreshEnvCliCounts(this.projectDistros);
+        void this.loadEnvContext(this.projectDistro);
         this.cdr.markForCheck();
         setTimeout(() => {
             if (dialog.isConnected && dialog.open) this.projectDirectoryInput?.nativeElement.focus();
@@ -933,15 +1691,64 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
             const merged = [...new Set([...found, ...this.projectDistros])];
             if (merged.length !== this.projectDistros.length || merged.some((d, i) => d !== this.projectDistros[i])) {
                 this.projectDistros = merged;
+                this.refreshEnvCliCounts(merged);
                 this.cdr.markForCheck();
             }
         }).catch(() => undefined);
     }
 
     selectProjectEnv(distro?: string): void {
+        if (this.projectDistro === distro) return;
+        this.projectDrafts.set(this.projectDistro ?? '', this.projectPath);
         this.projectDistro = distro;
+        this.rememberProjectEnv(distro);
+        this.projectPath = this.projectDrafts.get(distro ?? '') ?? '';
+        this.projectAlias = '';
         this.error = '';
-        this.cdr.markForCheck();
+        if (this.projectDirectoryInput) this.projectDirectoryInput.nativeElement.value = this.projectPath;
+        void this.loadEnvContext(distro);
+        this.schedulePreflight(0);
+    }
+
+    onProjectPathInput(value: string, immediate = false): void {
+        this.projectPath = value;
+        this.projectDrafts.set(this.projectDistro ?? '', value);
+        this.error = '';
+        this.schedulePreflight(immediate ? 0 : 220);
+    }
+
+    pickQuickPath(path: string): void {
+        this.projectAlias = '';
+        if (this.projectDirectoryInput) this.projectDirectoryInput.nativeElement.value = path;
+        this.onProjectPathInput(path, true);
+        this.projectDirectoryInput?.nativeElement.focus();
+    }
+
+    pickDiscoveredProject(item: DiscoveredProject): void {
+        this.projectAlias = '';
+        if (this.projectDirectoryInput) this.projectDirectoryInput.nativeElement.value = item.directory;
+        this.onProjectPathInput(item.directory, true);
+    }
+
+    applySuggestedEnv(): void {
+        const report = this.preflight;
+        if (!report || report.suggestedDistro === undefined) return;
+        const targetDistro = report.suggestedDistro || undefined;
+        const targetPath = report.suggestedPath ?? '';
+        if (targetDistro && !this.projectDistros.includes(targetDistro)) {
+            this.projectDistros = [...this.projectDistros, targetDistro];
+            this.refreshEnvCliCounts(this.projectDistros);
+        }
+        this.projectDrafts.set(this.projectDistro ?? '', this.projectPath);
+        this.projectDistro = targetDistro;
+        this.rememberProjectEnv(targetDistro);
+        this.projectPath = targetPath;
+        this.projectDrafts.set(targetDistro ?? '', targetPath);
+        this.projectAlias = '';
+        this.error = '';
+        if (this.projectDirectoryInput) this.projectDirectoryInput.nativeElement.value = targetPath;
+        void this.loadEnvContext(targetDistro);
+        this.schedulePreflight(0);
     }
 
     async browseProjectDirectory(): Promise<void> {
@@ -951,15 +1758,21 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
         this.cdr.markForCheck();
         try {
             const picked = await this.workspace.platform.pickDirectory();
-            if (!picked) return;
-            const resolved = await resolveProjectLocation(picked, this.projectDistro);
-            if (!this.projectDialog.nativeElement.isConnected) return;
-            if (resolved.distro && !this.projectDistros.includes(resolved.distro)) {
-                this.projectDistros = [...this.projectDistros, resolved.distro];
+            if (!picked || !this.projectDialog.nativeElement.isConnected) return;
+            // Never silently switch projectDistro; feed into preflight so cross-env paths show explicit 1-click switch banner.
+            const trimmed = picked.trim();
+            if (this.projectDistro) {
+                const share = trimmed.match(/^(?:\\\\|\/\/)(?:wsl\.localhost|wsl\$)[\\/]([^\\/]+)(.*)$/i);
+                if (share && share[1].toLowerCase() === this.projectDistro.toLowerCase()) {
+                    const linuxPath = posix.normalize((share[2] || '/').replace(/\\/g, '/'));
+                    const cleanPosix = linuxPath.length > 1 ? linuxPath.replace(/\/+$/, '') : linuxPath;
+                    if (this.projectDirectoryInput) this.projectDirectoryInput.nativeElement.value = cleanPosix;
+                    this.onProjectPathInput(cleanPosix, true);
+                    return;
+                }
             }
-            this.projectDistro = resolved.distro;
-            this.projectPath = resolved.directory;
-            if (this.projectDirectoryInput) this.projectDirectoryInput.nativeElement.value = resolved.directory;
+            if (this.projectDirectoryInput) this.projectDirectoryInput.nativeElement.value = trimmed;
+            this.onProjectPathInput(trimmed, true);
         } catch (error) {
             this.error = error instanceof Error ? error.message.split('\n')[0] : this.i18n.text('无法读取目录。', 'Unable to read folder.');
         } finally {
@@ -980,21 +1793,48 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
 
     onProjectDialogClose(): void {
         this.pickingDirectory = false;
+        this.preflightLoading = false;
         this.error = '';
+        this.discoverSeq++;
+        this.preflightSeq++;
+        if (this.preflightTimer) {
+            clearTimeout(this.preflightTimer);
+            this.preflightTimer = undefined;
+        }
         this.cdr.markForCheck();
+    }
+
+    private locateExistingProject(projectId: string): void {
+        if (this.treeQuery.trim()) this.treeQuery = '';
+        this.workspace.folded.delete(projectId);
+        this.workspace.unfolded.add(projectId);
+        this.cdr.markForCheck();
+        setTimeout(() => {
+            const el = this.treeEl?.nativeElement.querySelector(`[data-project-id="${projectId}"]`);
+            el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }, 0);
     }
 
     async saveProject(event: SubmitEvent): Promise<void> {
         event.preventDefault();
-        const path = this.projectPath.trim();
-        if (this.busy || this.pickingDirectory || !path) return;
+        if (!this.canSubmitProject || !this.preflight) return;
+        const dialog = this.projectDialog.nativeElement;
+        if (this.preflight.status === 'duplicate' && this.preflight.existingProjectId) {
+            const targetId = this.preflight.existingProjectId;
+            if (dialog.isConnected && dialog.open) dialog.close();
+            this.locateExistingProject(targetId);
+            return;
+        }
+        const path = this.preflight.normalizedPath || this.projectPath.trim();
+        if (!path) return;
         this.busy = true;
         this.error = '';
         this.cdr.markForCheck();
-        const dialog = this.projectDialog.nativeElement;
         try {
-            await this.workspace.addFolder(path, this.projectDistro);
+            this.rememberProjectEnv(this.projectDistro);
+            const added = await this.workspace.addFolder(path, this.projectDistro, this.projectAlias);
             if (dialog.isConnected && dialog.open) dialog.close();
+            this.locateExistingProject(added.id);
         } catch (error) {
             this.error = error instanceof Error ? error.message.split('\n')[0] : this.i18n.text('无法添加目录。', 'Unable to add directory.');
         } finally {
@@ -1134,7 +1974,9 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
         this.renameTarget = this.actionSession;
         this.renameValue = 'name' in this.actionSession ? this.actionSession.name : this.actionSession.title;
         const exec = 'executable' in this.actionSession ? this.actionSession.executable : (this.actionSession.cli?.executable ?? 'codex');
-        const cliName = cliBrand(exec)?.name ?? exec;
+        const brand = cliBrand(exec);
+        const cliName = brand?.name ?? exec;
+        this.renameCliIcon = brand?.source ?? '';
         this.renameSubtitle = `${cliName} · ${this.actionProject.name}`;
         this.renameCanReset = this.workspace.hasCustomSessionTitle(this.actionSession);
         this.renameError = '';
@@ -1176,9 +2018,20 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
         if (event.target === this.renameDialog.nativeElement) this.renameDialog.nativeElement.close();
     }
 
+    clearRenameInput(): void {
+        this.renameValue = '';
+        this.renameError = '';
+        const input = this.renameInput?.nativeElement;
+        if (input) {
+            input.value = '';
+            input.focus();
+        }
+    }
+
     onRenameDialogClose(): void {
         this.renameTarget = undefined;
         this.renameProject = undefined;
+        this.renameCliIcon = '';
         this.renameError = '';
     }
 
@@ -1312,23 +2165,23 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
     styles: [theme, `
         :host { display:block; flex:none; min-width:0; background:var(--oneai-surface) }
         .bar-wrap { container-type:inline-size; min-width:0 }
-        .bar { display:flex; align-items:center; padding:5px 12px; gap:8px; min-height:38px; border-bottom:1px solid var(--oneai-line); min-width:0 }
+        .bar { display:flex; align-items:center; padding:5px 12px; gap:8px; min-height:39px; border-bottom:1px solid var(--oneai-line); min-width:0 }
         .icon { color:var(--oneai-accent) }
         strong { font-weight:600 }
         .session-title { flex:0 1 auto; min-width:0 }
         .hint { flex:0 1 auto; min-width:0; margin-inline-start:auto; font-size:var(--oneai-size-meta) }
-        .cli-name { display:inline-flex; align-items:center; gap:6px; flex:none; font-weight:600; }
-        .session-origin { display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:7px;
+        .cli-name { display:inline-flex; align-items:center; flex:none; }
+        .session-origin { display:inline-flex; align-items:center; gap:5px; padding:2px 7px; border-radius:6px;
             border:1px solid var(--oneai-line); background:var(--palette-panel,color-mix(in srgb,currentColor 4%,transparent));
             flex:none; min-width:0; font-size:var(--oneai-size-caption); white-space:nowrap; }
-        .origin-project { color:var(--palette-fg-muted,inherit); opacity:.88; max-width:12em; }
+        .origin-project { color:var(--palette-fg-muted,inherit); opacity:.88; max-width:11em; }
         .origin-sep { opacity:.4; flex:none; }
-        .origin-runtime { flex:none; font-family:var(--oneai-mono-font,Consolas,monospace); font-size:var(--oneai-size-small); }
+        .origin-runtime { flex:none; font-family:var(--oneai-mono-font,Consolas,monospace); font-size:var(--oneai-size-small); font-weight:600; }
         .origin-runtime.wsl { color:var(--oneai-accent); }
 
         .metrics { margin-inline-start:auto; display:flex; gap:6px; align-items:center; flex:none;
             font:var(--oneai-size-caption) var(--oneai-mono-font,Consolas,monospace); white-space:nowrap; }
-        .metric-pill { display:inline-flex; align-items:center; gap:5px; height:26px; padding:0 8px; border-radius:7px; flex:none;
+        .metric-pill { display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 9px; border-radius:7px; flex:none;
             background:var(--palette-panel,color-mix(in srgb,currentColor 4%,transparent)); border:1px solid var(--oneai-line);
             font-variant-numeric:tabular-nums; }
         button.metric-pill { min-height:26px; }
@@ -1336,36 +2189,45 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
             background:var(--palette-hover,color-mix(in srgb,currentColor 8%,transparent)); }
         button.metric-pill.quota[aria-expanded="true"] { border-color:var(--oneai-accent);
             background:var(--oneai-active); }
-        .pool-tag { font-size:9.5px; font-weight:700; padding:1px 4.5px; border-radius:4px; line-height:1.1;
+        .pool-tag { font-size:9.5px; font-weight:700; padding:1.5px 4.5px; border-radius:4px; line-height:1.1;
             color:var(--oneai-accent); background:color-mix(in srgb,var(--oneai-accent) 16%,transparent); }
         .metric-label,.reset-in { color:inherit; opacity:.66; font-size:var(--oneai-size-small); }
-        .metric-sep { opacity:.35; }
+        .pill-sep { width:1px; height:13px; background:var(--oneai-line); flex:none; }
         .metric-pill strong { font-weight:600; }
         .token strong { color:var(--oneai-purple); }
         .context-val { color:var(--oneai-accent); }
         .context-val.warn { color:var(--oneai-amber); }
         .context-val.danger { color:var(--oneai-red); }
-        .model { max-width:135px; }
-        .effort { color:var(--oneai-amber); margin-inline-start:-.2em; }
-        .mini-bar { width:36px; height:6px; border-radius:99px; background:color-mix(in srgb,currentColor 16%,transparent);
-            border:1px solid color-mix(in srgb,currentColor 20%,transparent); overflow:hidden; flex:none; }
+        .model { max-width:132px; }
+        .effort-chip { font-size:10px; font-weight:600; padding:1.5px 5px; border-radius:4px; line-height:1.15;
+            background:color-mix(in srgb,var(--oneai-amber) 14%,transparent); color:var(--oneai-amber); flex:none; }
+        .mini-bar { width:30px; height:6px; border-radius:99px; background:color-mix(in srgb,currentColor 7%,transparent);
+            border:1px solid color-mix(in srgb,currentColor 22%,transparent); overflow:hidden; flex:none; box-sizing:border-box; display:inline-flex; }
         .mini-bar-fill { display:block; height:100%; border-radius:99px; background:var(--oneai-accent); transition:width .24s ease,background-color .2s ease; }
-        .mini-bar-fill.warn { background:var(--oneai-amber); }
-        .mini-bar-fill.danger { background:var(--oneai-red); }
+        .mini-bar-fill.safe { background:var(--oneai-green); }
+        .mini-bar-fill.starting,.mini-bar-fill.warn { background:var(--oneai-amber); }
+        .mini-bar-fill.failed,.mini-bar-fill.danger { background:var(--oneai-red); }
+        .mini-bar-fill.quiet { background:var(--palette-fg-faint,currentColor); opacity:.45; }
         .metric-actions { display:inline-flex; align-items:center; gap:3px; margin-inline-start:2px; padding-inline-start:6px; border-inline-start:1px solid var(--oneai-line); }
-        .metrics .action-btn { width:26px; height:26px; min-height:26px; padding:0; border-radius:7px; color:var(--oneai-accent);
+        .metrics .action-btn { position:relative; width:26px; height:26px; min-height:26px; padding:0; border-radius:7px; color:var(--oneai-accent);
             display:grid; place-items:center; }
+        .action-count-badge { position:absolute; top:-4px; right:-4px; min-width:15px; height:14px; padding:0 3.5px;
+            border-radius:999px; background:var(--palette-elevated,var(--oneai-surface)); color:var(--palette-fg,inherit);
+            border:1px solid var(--palette-line-strong,var(--oneai-line));
+            box-shadow:0 0 0 1.5px var(--oneai-surface);
+            font:700 9.5px/12px var(--oneai-mono-font,Consolas,monospace); text-align:center;
+            font-variant-numeric:tabular-nums; pointer-events:none; box-sizing:border-box; }
 
         /* 顶部额度与上下文摘要悬浮小弹窗 */
-        .quota-popover { position:fixed; z-index:110; width:min(368px,calc(100vw - 24px)); border-radius:12px;
+        .quota-popover { position:fixed; z-index:110; width:min(440px,calc(100vw - 24px)); border-radius:12px;
             background-color:var(--oneai-opaque-base,light-dark(#f4f7fb,#1c1e2a));
             background-image:linear-gradient(var(--oneai-surface),var(--oneai-surface));
             border:1px solid var(--palette-line-strong,var(--oneai-line));
             box-shadow:0 18px 48px #0008, 0 0 0 1px color-mix(in srgb,currentColor 4%,transparent);
             color:inherit; font-family:var(--oneai-interface-font,inherit); overflow:hidden; }
-        .qp-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 13px;
+        .qp-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 14px;
             border-bottom:1px solid var(--oneai-line); background:var(--palette-panel,color-mix(in srgb,currentColor 3%,transparent)); }
-        .qp-title { display:flex; align-items:center; gap:7px; min-width:0; }
+        .qp-title { display:flex; align-items:center; gap:7px; min-width:0; white-space:nowrap; }
         .qp-title strong { font-size:var(--oneai-size-body); font-weight:600; white-space:nowrap; }
         .qp-meta { font-size:var(--oneai-size-small); opacity:.68; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
         .qp-head-actions { display:flex; align-items:center; gap:4px; flex:none; }
@@ -1373,54 +2235,69 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
             color:var(--palette-fg-subtle,inherit); border:1px solid transparent; }
         .qp-icon-btn:hover:not(:disabled) { color:var(--oneai-accent); border-color:var(--oneai-line);
             background:var(--palette-hover,color-mix(in srgb,currentColor 8%,transparent)); }
-        .qp-body { padding:11px 13px; display:grid; gap:10px; max-height:min(72vh,520px); overflow-y:auto; }
-        .qp-section { display:grid; gap:6px; padding:9px 10px; border-radius:9px;
+        .qp-body { padding:11px 14px; display:grid; gap:10px; max-height:min(72vh,540px); overflow-y:auto; }
+        .qp-account { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:7px 10px; border-radius:9px;
+            background:color-mix(in srgb,var(--oneai-accent) 8%,var(--palette-elevated,transparent));
+            border:1px solid color-mix(in srgb,var(--oneai-accent) 26%,var(--oneai-line)); font-size:var(--oneai-size-caption);
+            flex-wrap:nowrap; min-width:0; }
+        .qp-account-left { display:inline-flex; align-items:center; gap:6px; min-width:0; white-space:nowrap; }
+        .qp-account-left i { color:var(--oneai-accent); flex:none; }
+        .qp-account-left strong { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .qp-account-right { display:inline-flex; align-items:center; gap:6px; flex:none; white-space:nowrap; }
+        .qp-plan-pill { font:600 10px/1.2 var(--oneai-mono-font,Consolas,monospace); padding:1.5px 6px; border-radius:999px;
+            color:var(--oneai-accent); background:color-mix(in srgb,var(--oneai-accent) 16%,transparent);
+            border:1px solid color-mix(in srgb,var(--oneai-accent) 34%,transparent); white-space:nowrap; }
+        .qp-used { font-size:var(--oneai-size-small); opacity:.68; white-space:nowrap; }
+        .qp-section { display:grid; gap:7px; padding:9px 11px; border-radius:9px;
             background:var(--palette-elevated,color-mix(in srgb,currentColor 4%,transparent));
-            border:1px solid var(--oneai-line); }
-        .qp-section-head { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:var(--oneai-size-caption); }
-        .qp-section-head strong { font-weight:600; display:inline-flex; align-items:center; gap:6px; }
-        .qp-badge { font-size:9.5px; font-weight:600; padding:1px 5px; border-radius:999px;
+            border:1px solid var(--oneai-line); min-width:0; }
+        .qp-section-head { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:var(--oneai-size-caption);
+            flex-wrap:nowrap; min-width:0; }
+        .qp-section-head strong { font-weight:600; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; min-width:0; }
+        .qp-badge { font-size:9.5px; font-weight:600; padding:1px 5px; border-radius:999px; white-space:nowrap; flex:none;
             color:var(--oneai-accent); background:color-mix(in srgb,var(--oneai-accent) 16%,transparent);
             border:1px solid color-mix(in srgb,var(--oneai-accent) 34%,transparent); }
-        .qp-window { display:grid; gap:4px; }
-        .qp-window-top { display:flex; align-items:baseline; justify-content:space-between; gap:8px;
+        .qp-window { display:grid; gap:4px; min-width:0; }
+        .qp-window-top { display:flex; align-items:baseline; justify-content:space-between; gap:10px; flex-wrap:nowrap; min-width:0;
             font:var(--oneai-size-caption) var(--oneai-mono-font,Consolas,monospace); font-variant-numeric:tabular-nums; }
-        .qp-window-left { display:inline-flex; align-items:center; gap:6px; }
-        .qp-window-label { opacity:.72; }
-        .qp-window-reset { font-size:var(--oneai-size-small); opacity:.68; white-space:nowrap; }
-        .qp-bar { height:5px; border-radius:999px; background:color-mix(in srgb,currentColor 13%,transparent); overflow:hidden; }
+        .qp-window-left { display:inline-flex; align-items:baseline; gap:7px; white-space:nowrap; flex:none; }
+        .qp-window-left strong { white-space:nowrap; }
+        .qp-window-label { opacity:.74; white-space:nowrap; }
+        .qp-window-reset { font-size:var(--oneai-size-small); opacity:.68; white-space:nowrap; min-width:0; overflow:hidden; text-overflow:ellipsis; text-align:end; }
+        .qp-bar { height:6px; border-radius:999px; background:color-mix(in srgb,currentColor 7%,transparent);
+            border:1px solid color-mix(in srgb,currentColor 18%,transparent); overflow:hidden; box-sizing:border-box; }
         .qp-bar-fill { display:block; height:100%; border-radius:999px; transition:width .24s ease; }
-        .qp-bar-fill.running { background:var(--oneai-green); }
-        .qp-bar-fill.starting { background:var(--oneai-amber); }
-        .qp-bar-fill.failed { background:var(--oneai-red); }
+        .qp-bar-fill.safe { background:var(--oneai-green); }
+        .qp-bar-fill.warn { background:var(--oneai-amber); }
+        .qp-bar-fill.danger { background:var(--oneai-red); }
         .qp-bar-fill.quiet { background:var(--palette-fg-faint,currentColor); opacity:.45; }
         .qp-bar-fill.ctx { background:var(--oneai-accent); }
         .qp-bar-fill.ctx.warn { background:var(--oneai-amber); }
         .qp-bar-fill.ctx.danger { background:var(--oneai-red); }
-        .qp-kv-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 10px; }
+        .qp-kv-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 12px; }
         .qp-kv { display:grid; gap:1px; min-width:0; }
-        .qp-kv span { font-size:var(--oneai-size-small); opacity:.66; }
+        .qp-kv span { font-size:var(--oneai-size-small); opacity:.66; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
         .qp-kv strong { font:600 var(--oneai-size-caption) var(--oneai-mono-font,Consolas,monospace); font-variant-numeric:tabular-nums;
             overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-        .qp-foot { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 13px;
+        .qp-foot { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 14px;
             border-top:1px solid var(--oneai-line); background:var(--palette-panel,color-mix(in srgb,currentColor 3%,transparent)); }
         .qp-foot-msg { font-size:var(--oneai-size-small); opacity:.72; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
         .qp-foot-btn { padding:3px 9px; min-height:24px; border-radius:6px; font-size:var(--oneai-size-caption); font-weight:600;
             color:var(--oneai-accent); border:1px solid color-mix(in srgb,var(--oneai-accent) 42%,var(--oneai-line));
-            background:color-mix(in srgb,var(--oneai-accent) 12%,transparent); flex:none; }
+            background:color-mix(in srgb,var(--oneai-accent) 12%,transparent); flex:none; white-space:nowrap; }
         .qp-foot-btn:hover { background:color-mix(in srgb,var(--oneai-accent) 22%,transparent); }
         @keyframes qp-spin { from { transform:rotate(0deg); } to { transform:rotate(360deg); } }
         .qp-spinning { animation:qp-spin .85s linear infinite; }
 
         @container (max-width:74em) { .origin-project,.origin-sep { display:none } }
-        @container (max-width:63em) { .metrics .reset-in, .cli-name b { display:none } }
-        @container (max-width:46em) { .metrics .model-group, .session-origin { display:none } }
-        @container (max-width:35em) { .metrics { gap:4px } .metrics .token { display:none } .bar { gap:5px; padding-inline:6px } }
+        @container (max-width:66em) { .metrics .reset-in { display:none } }
+        @container (max-width:50em) { .metrics .model-group, .session-origin { display:none } }
+        @container (max-width:36em) { .metrics { gap:4px } .metrics .token { display:none } .bar { gap:5px; padding-inline:6px } }
         @container (max-width:28em) { .bar,.metrics { flex-wrap:wrap } .metrics .aux { display:none } }
     `],
     template: `
         <div class="bar-wrap" *ngIf="workspace.selected as task"><div class="bar" [attr.aria-label]="i18n.text('任务状态栏', 'Task status bar')">
-            <span *ngIf="cliBrand(task.executable) as cli; else terminal" class="cli-name"><img width="16" height="16" [src]="cli.source" [alt]="cli.name"><b>{{ cli.name }}</b></span>
+            <span *ngIf="cliBrand(task.executable) as cli; else terminal" class="cli-name" [title]="cli.name"><img width="16" height="16" [src]="cli.source" [alt]="cli.name"></span>
             <ng-template #terminal><i class="icon fas fa-terminal" aria-hidden="true"></i></ng-template>
             <strong class="session-title ellipsis" [title]="task.name">{{ task.name }}</strong>
             <span class="status-badge" [ngClass]="statusDisplay(task)">
@@ -1434,43 +2311,45 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
             </span>
             <span class="hint error ellipsis" *ngIf="task.error" [title]="task.error">{{ task.error }}</span>
             <div *ngIf="hasAnyMetric(task) || hasMetricActions(task)" class="metrics" aria-label="Session metrics">
-                <button *ngIf="hasTokens(task)" type="button" class="metric-pill token" [title]="i18n.text('点击查看当前会话用量统计', 'Click to view session usage')" (click)="navigation.open('usage', task)">
-                    <span class="metric-label">Tokens</span><strong>{{ tokens(task) }}</strong>
+                <button *ngIf="hasTokens(task)" type="button" class="metric-pill token" [title]="i18n.text('会话累计 Token · 点击查看用量统计', 'Session Tokens · Click to view usage')" (click)="navigation.open('usage', task)">
+                    <span class="metric-label">Tok</span><strong>{{ tokens(task) }}</strong>
                 </button>
                 <button *ngIf="hasQuota(task)" type="button" class="metric-pill quota"
-                    [attr.aria-expanded]="quotaOpen" [title]="i18n.text('点击查看完整额度、上下文与 Token 明细', 'Click to view full quota, context and token breakdown')"
+                    [attr.aria-expanded]="quotaOpen" [title]="quotaButtonTitle(task)"
                     (click)="toggleQuotaPopover($event, task)">
                     <span *ngIf="quotaPoolBadge(task.detail?.quota) as poolTag" class="pool-tag">{{ poolTag }}</span>
                     <ng-container *ngIf="hasQuotaWindow(task.detail?.quota, 'fiveHour')">
                         <span class="metric-label">5h</span>
-                        <strong [class]="tone(task.detail?.quota,'fiveHour')">{{ percentage(task.detail?.quota,'fiveHour') }}</strong>
-                        <span class="reset-in" *ngIf="resetIn(task.detail?.quota,'fiveHour') as reset">{{ reset }}</span>
+                        <span class="mini-bar" aria-hidden="true"><span class="mini-bar-fill" [ngClass]="tone(task.detail?.quota,'fiveHour')" [style.width.%]="usedPercentNum(task.detail?.quota,'fiveHour')"></span></span>
+                        <strong [class]="tone(task.detail?.quota,'fiveHour')">{{ usedPercentage(task.detail?.quota,'fiveHour') }}</strong>
+                        <span class="reset-in" *ngIf="compactResetIn(task.detail?.quota,'fiveHour') as reset">{{ reset }}</span>
                     </ng-container>
-                    <span *ngIf="hasQuotaWindow(task.detail?.quota, 'fiveHour') && hasQuotaWindow(task.detail?.quota, 'weekly')" class="metric-sep">|</span>
+                    <span *ngIf="hasQuotaWindow(task.detail?.quota, 'fiveHour') && hasQuotaWindow(task.detail?.quota, 'weekly')" class="pill-sep" aria-hidden="true"></span>
                     <ng-container *ngIf="hasQuotaWindow(task.detail?.quota, 'weekly')">
                         <span class="metric-label">7d</span>
-                        <strong [class]="tone(task.detail?.quota,'weekly')">{{ percentage(task.detail?.quota,'weekly') }}</strong>
-                        <span class="reset-in" *ngIf="resetIn(task.detail?.quota,'weekly') as reset">{{ reset }}</span>
+                        <span class="mini-bar" aria-hidden="true"><span class="mini-bar-fill" [ngClass]="tone(task.detail?.quota,'weekly')" [style.width.%]="usedPercentNum(task.detail?.quota,'weekly')"></span></span>
+                        <strong [class]="tone(task.detail?.quota,'weekly')">{{ usedPercentage(task.detail?.quota,'weekly') }}</strong>
+                        <span class="reset-in" *ngIf="compactResetIn(task.detail?.quota,'weekly') as reset">{{ reset }}</span>
                     </ng-container>
                 </button>
                 <span *ngIf="hasModel(task) || hasContext(task)" class="metric-pill model-group" [title]="contextTitle(task)">
                     <ng-container *ngIf="hasModel(task)">
                         <strong class="model ellipsis" [title]="task.detail?.model">{{ task.detail?.model }}</strong>
-                        <span *ngIf="task.detail?.effort" class="effort" title="Reasoning effort">/{{ task.detail?.effort }}</span>
+                        <span *ngIf="task.detail?.effort" class="effort-chip" title="Reasoning effort">{{ task.detail?.effort }}</span>
                     </ng-container>
-                    <span *ngIf="hasModel(task) && hasContext(task)" class="metric-sep">·</span>
+                    <span *ngIf="hasModel(task) && hasContext(task)" class="pill-sep" aria-hidden="true"></span>
                     <ng-container *ngIf="hasContext(task)">
                         <span class="metric-label">Ctx</span>
-                        <strong class="context-val" [ngClass]="contextTone(task)">{{ contextUsage(task) }}</strong>
-                        <span *ngIf="contextPercent(task) !== undefined" class="mini-bar">
+                        <span *ngIf="contextPercent(task) !== undefined" class="mini-bar" aria-hidden="true">
                             <span class="mini-bar-fill" [ngClass]="contextTone(task)" [style.width.%]="contextPercent(task)"></span>
                         </span>
+                        <strong class="context-val" [ngClass]="contextTone(task)">{{ contextUsage(task) }}</strong>
                     </ng-container>
                 </span>
                 <span class="metric-actions" *ngIf="hasMetricActions(task)">
                     <button *ngIf="task.codex" type="button" class="action-btn" [disabled]="task.refreshing" [title]="task.refreshMessage || i18n.text('刷新账号额度', 'Refresh quota')" [attr.aria-label]="i18n.text('刷新账号额度', 'Refresh quota')" (click)="workspace.refreshQuota(task)"><i class="fas fa-sync-alt" [class.qp-spinning]="task.refreshing" aria-hidden="true"></i></button>
                     <button *ngIf="supportsUsage(task)" type="button" class="action-btn aux" [title]="i18n.text('项目用量统计', 'Project usage analytics')" [attr.aria-label]="i18n.text('打开项目用量统计', 'Open project usage analytics')" (click)="navigation.open('usage', undefined, workspace.projectFor(task))"><i class="fas fa-chart-bar" aria-hidden="true"></i></button>
-                    <button type="button" class="action-btn aux" [title]="i18n.text('会话提示词', 'Session prompts')" [attr.aria-label]="i18n.text('打开历史', 'Open history')" (click)="navigation.open('history', task)"><i class="fas fa-history" aria-hidden="true"></i></button>
+                    <button type="button" class="action-btn aux history-btn" [title]="promptHistoryTitle(task)" [attr.aria-label]="promptHistoryTitle(task)" (click)="navigation.open('history', task)"><i class="fas fa-history" aria-hidden="true"></i><span *ngIf="promptCount(task) as count" class="action-count-badge">{{ count > 99 ? '99+' : count }}</span></button>
                 </span>
             </div>
         </div></div>
@@ -1493,6 +2372,17 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
                 </div>
             </div>
             <div class="qp-body">
+                <div *ngIf="quotaAccountSummary(task) as acct" class="qp-account">
+                    <span class="qp-account-left">
+                        <i class="fas fa-user-circle" aria-hidden="true"></i>
+                        <strong class="ellipsis" [title]="acct.primary">{{ acct.primary }}</strong>
+                        <span *ngIf="acct.alias" class="qp-meta">({{ acct.alias }})</span>
+                    </span>
+                    <span class="qp-account-right">
+                        <span *ngIf="acct.plan" class="qp-plan-pill">{{ acct.plan }}</span>
+                        <span *ngIf="acct.credits" class="qp-meta">{{ acct.credits }}</span>
+                    </span>
+                </div>
                 <div *ngFor="let pool of quotaPoolsFor(task); trackBy: byPoolId" class="qp-section">
                     <div class="qp-section-head">
                         <strong>
@@ -1505,24 +2395,26 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
                         <div class="qp-window-top">
                             <span class="qp-window-left">
                                 <span class="qp-window-label">{{ i18n.text('5 小时窗口', '5h Window') }}</span>
-                                <strong [class]="windowTone(task.detail?.quota, w5, 'fiveHour')">{{ windowPercentage(task.detail?.quota, w5, 'fiveHour') }}</strong>
+                                <strong [class]="windowTone(task.detail?.quota, w5, 'fiveHour')">{{ windowUsedHeadline(task.detail?.quota, w5, 'fiveHour') }}</strong>
+                                <span *ngIf="windowRemainingSub(task.detail?.quota, w5, 'fiveHour') as rem" class="qp-used">{{ rem }}</span>
                             </span>
                             <span class="qp-window-reset">{{ windowResetDetail(task.detail?.quota, w5, 'fiveHour') }}</span>
                         </div>
                         <div class="qp-bar">
-                            <span class="qp-bar-fill" [ngClass]="windowTone(task.detail?.quota, w5, 'fiveHour')" [style.width.%]="windowPercentNum(task.detail?.quota, w5, 'fiveHour')"></span>
+                            <span class="qp-bar-fill" [ngClass]="windowTone(task.detail?.quota, w5, 'fiveHour')" [style.width.%]="windowUsedPercentNum(task.detail?.quota, w5, 'fiveHour')"></span>
                         </div>
                     </div>
                     <div *ngIf="pool.weekly as w7" class="qp-window">
                         <div class="qp-window-top">
                             <span class="qp-window-left">
                                 <span class="qp-window-label">{{ i18n.text('7 天周额度', '7d Weekly') }}</span>
-                                <strong [class]="windowTone(task.detail?.quota, w7, 'weekly')">{{ windowPercentage(task.detail?.quota, w7, 'weekly') }}</strong>
+                                <strong [class]="windowTone(task.detail?.quota, w7, 'weekly')">{{ windowUsedHeadline(task.detail?.quota, w7, 'weekly') }}</strong>
+                                <span *ngIf="windowRemainingSub(task.detail?.quota, w7, 'weekly') as rem" class="qp-used">{{ rem }}</span>
                             </span>
                             <span class="qp-window-reset">{{ windowResetDetail(task.detail?.quota, w7, 'weekly') }}</span>
                         </div>
                         <div class="qp-bar">
-                            <span class="qp-bar-fill" [ngClass]="windowTone(task.detail?.quota, w7, 'weekly')" [style.width.%]="windowPercentNum(task.detail?.quota, w7, 'weekly')"></span>
+                            <span class="qp-bar-fill" [ngClass]="windowTone(task.detail?.quota, w7, 'weekly')" [style.width.%]="windowUsedPercentNum(task.detail?.quota, w7, 'weekly')"></span>
                         </div>
                     </div>
                 </div>
@@ -1604,6 +2496,17 @@ export class StatusComponent implements OnInit, OnDestroy {
         return Boolean(task.codex || task.cliSession || this.showsMetrics(task));
     }
 
+    promptCount(task: Task): number {
+        const count = task.detail?.promptCount ?? task.promptCount ?? 0;
+        return count > 0 ? count : 0;
+    }
+
+    promptHistoryTitle(task: Task): string {
+        const count = this.promptCount(task);
+        if (!count) return this.i18n.text('会话提示词', 'Session prompts');
+        return this.i18n.text(`会话提示词（共 ${count} 条）`, `Session prompts (${count})`);
+    }
+
     readonly statusDisplay = statusDisplay;
     readonly taskStatusLabel = taskStatusLabel;
     isRunningTask(task: Task): boolean {
@@ -1681,13 +2584,13 @@ export class StatusComponent implements OnInit, OnDestroy {
         }
         const trigger = event.currentTarget as HTMLElement | null;
         const rect = trigger?.getBoundingClientRect();
-        const width = Math.min(368, window.innerWidth - 24);
+        const width = Math.min(440, window.innerWidth - 24);
         this.quotaLeft = rect
             ? Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12))
             : Math.max(12, window.innerWidth - width - 12);
         this.quotaTop = rect ? Math.min(rect.bottom + 6, window.innerHeight - 120) : 44;
         this.quotaOpen = true;
-        if (this.canRefreshQuota(task) && this.isAnyWindowStale(task.detail?.quota)) {
+        if (this.canRefreshQuota(task) && (this.isAnyWindowStale(task.detail?.quota) || (task.codex && !task.detail?.quota?.account?.email))) {
             void this.workspace.refreshQuota(task);
         }
     }
@@ -1739,6 +2642,31 @@ export class StatusComponent implements OnInit, OnDestroy {
         return this.workspace.codex.accounts.find(a => a.id === accountId && a.distro === distro)?.name ?? accountId;
     }
 
+    quotaAccountSummary(task: Task): { primary: string; alias?: string; plan?: string; credits?: string } | undefined {
+        const account = task.detail?.quota?.account;
+        const email = account?.email?.trim();
+        const plan = account?.plan?.trim();
+        const workspace = account?.workspace?.trim();
+        const credits = account?.creditsBalance ? this.i18n.text(`积分 ${account.creditsBalance}`, `Credits ${account.creditsBalance}`) : undefined;
+        if (task.codex) {
+            const alias = this.codexAccountLabel(task);
+            const primary = email || workspace || alias;
+            return {
+                primary,
+                alias: email && alias !== email ? alias : undefined,
+                plan,
+                credits,
+            };
+        }
+        if (!email && !plan && !workspace) return undefined;
+        return {
+            primary: email || workspace || this.i18n.text('已登录账号', 'Signed-in account'),
+            alias: email && workspace ? workspace : undefined,
+            plan,
+            credits,
+        };
+    }
+
     quotaSourceText(task: Task): string {
         const source = task.detail?.quota?.source;
         if (source === 'agy') return this.i18n.text('实时桥接', 'Live bridge');
@@ -1759,7 +2687,10 @@ export class StatusComponent implements OnInit, OnDestroy {
     }
 
     private isFreshWindowObj(quota: Quota | undefined, window: QuotaWindow, key: 'fiveHour' | 'weekly'): boolean {
-        const expiry = window.resetsAt ?? ((quota?.updatedAt ?? 0) + (key === 'fiveHour' ? 5 : 168) * 3600000);
+        const spanMs = (key === 'fiveHour' ? 5 : 168) * 3600000;
+        const fallbackExpiry = (quota?.updatedAt ?? 0) + spanMs;
+        if (window.remaining === 100) return fallbackExpiry > Date.now();
+        const expiry = window.resetsAt ?? fallbackExpiry;
         return expiry > Date.now();
     }
 
@@ -1767,6 +2698,10 @@ export class StatusComponent implements OnInit, OnDestroy {
         if (!quota) return false;
         if (quota.fiveHour && !this.isFreshWindowObj(quota, quota.fiveHour, 'fiveHour')) return true;
         if (quota.weekly && !this.isFreshWindowObj(quota, quota.weekly, 'weekly')) return true;
+        for (const pool of quota.pools ?? []) {
+            if (pool.fiveHour && !this.isFreshWindowObj(quota, pool.fiveHour, 'fiveHour')) return true;
+            if (pool.weekly && !this.isFreshWindowObj(quota, pool.weekly, 'weekly')) return true;
+        }
         return false;
     }
 
@@ -1774,13 +2709,40 @@ export class StatusComponent implements OnInit, OnDestroy {
         return this.isFreshWindowObj(quota, window, key) ? `${window.remaining}%` : this.i18n.text('已过期', 'Stale');
     }
 
+    windowRemainingText(quota: Quota | undefined, window: QuotaWindow, key: 'fiveHour' | 'weekly'): string {
+        if (!this.isFreshWindowObj(quota, window, key)) return this.i18n.text('已过期', 'Stale');
+        return this.i18n.text(`剩 ${window.remaining}%`, `${window.remaining}% left`);
+    }
+
+    windowUsedText(quota: Quota | undefined, window: QuotaWindow, key: 'fiveHour' | 'weekly'): string {
+        if (!this.isFreshWindowObj(quota, window, key)) return '';
+        const used = Math.round(Math.min(100, Math.max(0, 100 - window.remaining)) * 10) / 10;
+        return this.i18n.text(`已用 ${used}%`, `${used}% used`);
+    }
+
+    windowUsedHeadline(quota: Quota | undefined, window: QuotaWindow, key: 'fiveHour' | 'weekly'): string {
+        if (!this.isFreshWindowObj(quota, window, key)) return this.i18n.text('已过期', 'Stale');
+        const used = this.windowUsedPercentNum(quota, window, key);
+        return this.i18n.text(`已用 ${used}%`, `${used}% used`);
+    }
+
+    windowRemainingSub(quota: Quota | undefined, window: QuotaWindow, key: 'fiveHour' | 'weekly'): string {
+        if (!this.isFreshWindowObj(quota, window, key)) return '';
+        return this.i18n.text(`剩 ${window.remaining}%`, `${window.remaining}% left`);
+    }
+
     windowPercentNum(quota: Quota | undefined, window: QuotaWindow, key: 'fiveHour' | 'weekly'): number {
         return this.isFreshWindowObj(quota, window, key) ? Math.min(100, Math.max(0, window.remaining)) : 0;
     }
 
+    windowUsedPercentNum(quota: Quota | undefined, window: QuotaWindow, key: 'fiveHour' | 'weekly'): number {
+        if (!this.isFreshWindowObj(quota, window, key)) return 0;
+        return Math.round(Math.min(100, Math.max(0, 100 - window.remaining)) * 10) / 10;
+    }
+
     windowTone(quota: Quota | undefined, window: QuotaWindow, key: 'fiveHour' | 'weekly'): string {
         if (!this.isFreshWindowObj(quota, window, key)) return 'quiet';
-        return window.remaining < 25 ? 'failed' : window.remaining < 60 ? 'starting' : 'running';
+        return window.remaining < 25 ? 'danger' : window.remaining < 60 ? 'warn' : 'safe';
     }
 
     windowResetDetail(quota: Quota | undefined, window: QuotaWindow, key: 'fiveHour' | 'weekly'): string {
@@ -1883,10 +2845,52 @@ export class StatusComponent implements OnInit, OnDestroy {
         return window ? `${window.remaining}%` : '—';
     }
 
+    usedPercentNum(quota: Quota | undefined, key: 'fiveHour' | 'weekly'): number {
+        const window = this.freshWindow(quota, key);
+        if (!window) return 0;
+        return Math.round(Math.min(100, Math.max(0, 100 - window.remaining)) * 10) / 10;
+    }
+
+    usedPercentage(quota: Quota | undefined, key: 'fiveHour' | 'weekly'): string {
+        const window = this.freshWindow(quota, key);
+        if (!window) return '—';
+        const used = Math.round(Math.min(100, Math.max(0, 100 - window.remaining)));
+        return `${used}%`;
+    }
+
+    compactResetIn(quota: Quota | undefined, key: 'fiveHour' | 'weekly'): string {
+        const window = this.freshWindow(quota, key);
+        if (!window) return quota?.[key] ? this.i18n.text('过期', 'Stale') : '';
+        if (window.remaining === 100) return this.i18n.text('满额', 'Full');
+        if (!window.resetsAt) return '';
+        const minutes = Math.max(1, Math.ceil((window.resetsAt - Date.now()) / 60000));
+        if (minutes < 60) return `${minutes}m`;
+        const hours = Math.floor(minutes / 60);
+        return hours < 24 ? `${hours}h${minutes % 60}m` : `${Math.floor(hours / 24)}d${hours % 24}h`;
+    }
+
+    quotaButtonTitle(task: Task): string {
+        const q = task.detail?.quota;
+        if (!q) return this.i18n.text('点击查看额度与上下文明细', 'Click to view quota and context breakdown');
+        const parts: string[] = [];
+        const acct = q.account?.email;
+        if (acct) parts.push(acct);
+        const fmt = (label: string, key: 'fiveHour' | 'weekly') => {
+            const w = this.freshWindow(q, key);
+            if (!w) return;
+            const used = Math.round(Math.min(100, Math.max(0, 100 - w.remaining)) * 10) / 10;
+            parts.push(this.i18n.text(`${label} 已用 ${used}% · 剩 ${w.remaining}%`, `${label} ${used}% used · ${w.remaining}% left`));
+        };
+        fmt('5h', 'fiveHour');
+        fmt('7d', 'weekly');
+        parts.push(this.i18n.text('点击展开详情（实心 = 已用，空心 = 剩余）', 'Click for details (solid = used, hollow = left)'));
+        return parts.join(' · ');
+    }
+
     tone(quota: Quota | undefined, key: 'fiveHour' | 'weekly'): string {
         const window = this.freshWindow(quota, key);
         if (!window) return 'quiet';
-        return window.remaining < 25 ? 'failed' : window.remaining < 60 ? 'starting' : 'running';
+        return window.remaining < 25 ? 'danger' : window.remaining < 60 ? 'warn' : 'safe';
     }
 
     quotaTitle(quota: Quota | undefined, key: 'fiveHour' | 'weekly'): string {
@@ -1912,8 +2916,7 @@ export class StatusComponent implements OnInit, OnDestroy {
     private freshWindow(quota: Quota | undefined, key: 'fiveHour' | 'weekly'): QuotaWindow | undefined {
         if (!quota) return;
         const window = quota[key];
-        const expiry = window?.resetsAt ?? quota.updatedAt + (key === 'fiveHour' ? 5 : 168) * 3600000;
-        if (expiry > Date.now()) return window;
+        if (window && this.isFreshWindowObj(quota, window, key)) return window;
     }
 }
 

@@ -40,7 +40,7 @@ export const usagePeriods: { id: UsagePeriod; label: string; enLabel: string }[]
     { id: 'week', label: '本周', enLabel: 'This Week' },
 ];
 
-const modelPalette = ['#38bdf8', '#34d399', '#a78bfa', '#fb923c', '#f472b6', '#60a5fa', '#fbbf24', '#2dd4bf'];
+const modelPalette = ['#6ea5ce', '#74b484', '#9d8ec4', '#c9986b', '#c77c8f', '#7c9ec9', '#c9b06b', '#6ea8a2'];
 const shortWeekdays = ['日', '一', '二', '三', '四', '五', '六'];
 const shortWeekdaysEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const shortMonthsEn = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

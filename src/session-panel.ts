@@ -139,7 +139,7 @@ interface FloatingTooltip {
         /* 热力图与柱状图 */
         .heatmap-scroll { overflow-x:auto; padding-bottom:2px; }
         .heatmap { display:flex; width:max-content; align-items:flex-end; gap:3px;
-            --cell-size:max(10.5px,var(--oneai-size-small)); --cell-gap:3px; --heat-color:var(--palette-success,light-dark(#137b4e,#34d399)); }
+            --cell-size:max(10.5px,var(--oneai-size-small)); --cell-gap:3px; --heat-color:var(--palette-success,light-dark(#34764c,#74b484)); }
         .heatmap-labels,.heatmap-week { display:grid; grid-template-rows:1.35em repeat(7,var(--cell-size)); gap:var(--cell-gap); }
         .heatmap-labels { position:sticky; left:0; background:var(--palette-elevated,var(--theme-bg-more,#18212b)); padding-right:6px; z-index:1; }
         .heatmap-labels span { white-space:nowrap; line-height:var(--cell-size); }
@@ -154,7 +154,7 @@ interface FloatingTooltip {
         .heat-cell[data-level="2"] { background:color-mix(in srgb,var(--heat-color) 50%,transparent); }
         .heat-cell[data-level="3"] { background:color-mix(in srgb,var(--heat-color) 74%,transparent); }
         .heat-cell[data-level="4"] { background:var(--heat-color); }
-        .legend { display:inline-flex; align-items:center; gap:3.5px; --heat-color:var(--palette-success,light-dark(#137b4e,#34d399)); }
+        .legend { display:inline-flex; align-items:center; gap:3.5px; --heat-color:var(--palette-success,light-dark(#34764c,#74b484)); }
         .legend .heat-cell { width:9px; height:9px; cursor:default; }
         .legend .heat-cell:hover { transform:none; outline:none; }
 
@@ -163,7 +163,7 @@ interface FloatingTooltip {
         .bar-track { flex:1; width:100%; max-width:34px; display:flex; flex-direction:column; justify-content:flex-end;
             border-radius:5px; background:color-mix(in srgb,currentColor 5%,transparent); overflow:hidden; }
         .bar-fill { width:100%; border-radius:4px 4px 0 0;
-            background:linear-gradient(180deg,var(--palette-success,#34d399),color-mix(in srgb,var(--accent) 68%,var(--palette-success,#34d399))); }
+            background:linear-gradient(180deg,var(--palette-success,#74b484),color-mix(in srgb,var(--accent) 68%,var(--palette-success,#74b484))); }
         .bar-val,.bar-label { font-size:var(--oneai-size-small); color:var(--palette-fg-subtle,inherit);
             font-variant-numeric:tabular-nums; white-space:nowrap; }
         .bar-val { height:13px; }
@@ -185,7 +185,7 @@ interface FloatingTooltip {
         .stacked-seg { height:100%; border-radius:99px; cursor:pointer; transition:filter .14s,transform .14s; }
         .stacked-seg:hover { filter:brightness(1.18); transform:scaleY(1.15); }
         .seg-input { background:var(--accent); }
-        .seg-cached { background:var(--palette-success,#34d399); }
+        .seg-cached { background:var(--palette-success,#74b484); }
         .seg-output { background:var(--palette-violet,#a78bfa); }
         .comp-legend { display:flex; flex-wrap:wrap; gap:14px; font-size:var(--oneai-size-caption); font-variant-numeric:tabular-nums; }
         .comp-item { display:inline-flex; align-items:center; gap:5px; padding:2px 6px; border-radius:6px; cursor:pointer; }
@@ -212,7 +212,7 @@ interface FloatingTooltip {
             background:var(--palette-panel,color-mix(in srgb,currentColor 4%,transparent));
             font-size:var(--oneai-size-caption); color:var(--palette-fg-subtle,color-mix(in srgb,currentColor 70%,transparent)); }
         .disclaimer { display:flex; align-items:center; gap:6px; }
-        .disclaimer i { color:var(--palette-warning,#fbbf24); }
+        .disclaimer i { color:var(--palette-warning,#c9a265); }
 
         /* 历史提示词抽屉（紧凑时间轴样式） */
         .history-subbar { flex:none; display:flex; flex-direction:column; gap:7px; padding:8px 12px 9px; border-bottom:1px solid var(--line);
@@ -220,7 +220,7 @@ interface FloatingTooltip {
         .history-session-row { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; }
         .history-session-meta { display:flex; align-items:center; gap:6px; min-width:0; font-size:var(--oneai-size-caption);
             color:var(--palette-fg-subtle,inherit); }
-        .history-live-dot { width:6px; height:6px; border-radius:50%; background:var(--palette-success,#34d399); flex:none; }
+        .history-live-dot { width:6px; height:6px; border-radius:50%; background:var(--palette-success,#74b484); flex:none; }
         .history-session-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--palette-fg-muted,inherit); }
         .history-session-right { display:inline-flex; align-items:center; gap:5px; flex:none; }
         .history-id-chip { font-family:var(--oneai-mono-font,Consolas,monospace); font-size:10.5px; padding:1px 6px; border-radius:5px;
@@ -240,34 +240,36 @@ interface FloatingTooltip {
             background:color-mix(in srgb,var(--palette-fg-faint,currentColor) 32%,transparent); }
         .prompts li { position:relative; padding:8px 10px; border:1px solid var(--line); border-radius:9px;
             background:var(--palette-elevated,color-mix(in srgb,currentColor 4%,transparent)); display:flex; flex-direction:column; gap:4px;
-            transition:border-color .14s,background .14s; }
-        .prompts li.expandable { cursor:pointer; }
-        .prompts li:hover { border-color:var(--palette-line-strong,color-mix(in srgb,currentColor 26%,transparent)); }
+            cursor:pointer; contain:layout style paint; }
+        .prompts li:hover { border-color:var(--palette-line-strong,color-mix(in srgb,currentColor 26%,transparent));
+            background:var(--palette-hover,color-mix(in srgb,currentColor 7%,transparent)); }
         .prompts li::before { content:''; position:absolute; left:-15px; top:12px; width:7px; height:7px; border-radius:50%; box-sizing:border-box;
             border:1.5px solid var(--palette-fg-faint,color-mix(in srgb,currentColor 45%,transparent));
             background:var(--oneai-opaque-base,light-dark(#f4f7fb,#151d28)); z-index:1; }
-        .prompts li.is-latest { border-color:color-mix(in srgb,var(--palette-success,#34d399) 34%,var(--line));
-            background:color-mix(in srgb,var(--palette-success,#34d399) 6%,var(--palette-elevated,transparent)); }
-        .prompts li.is-latest::before { border:0; background:var(--palette-success,#34d399);
-            box-shadow:0 0 0 3px color-mix(in srgb,var(--palette-success,#34d399) 22%,transparent); }
+        .prompts li.is-latest { border-color:color-mix(in srgb,var(--palette-success,#74b484) 34%,var(--line));
+            background:color-mix(in srgb,var(--palette-success,#74b484) 6%,var(--palette-elevated,transparent)); }
+        .prompts li.is-latest::before { border:0; background:var(--palette-success,#74b484);
+            box-shadow:0 0 0 3px color-mix(in srgb,var(--palette-success,#74b484) 22%,transparent); }
         .prompt-meta { display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px; line-height:1.2; }
         .prompt-meta-left { display:inline-flex; align-items:center; gap:6px; min-width:0; }
         .prompt-index { font-family:var(--oneai-mono-font,Consolas,monospace); font-weight:700; color:var(--accent); }
-        .prompts li.is-latest .prompt-index { color:var(--palette-success,#34d399); }
+        .prompts li.is-latest .prompt-index { color:var(--palette-success,#74b484); }
         .prompt-time { font-family:var(--oneai-mono-font,Consolas,monospace); font-size:10.5px; color:var(--palette-fg-subtle,inherit); opacity:.82; }
-        .prompt-actions { display:inline-flex; align-items:center; gap:4px; flex:none; opacity:.72; transition:opacity .12s; }
-        .prompts li:hover .prompt-actions,.prompts li:focus-within .prompt-actions { opacity:1; }
+        .prompt-actions { display:inline-flex; align-items:center; gap:4px; flex:none; opacity:0; pointer-events:none; }
+        .prompts li:hover .prompt-actions,.prompts li:focus-within .prompt-actions,.prompt-actions.has-feedback { opacity:1; pointer-events:auto; }
         .prompt-mini-btn { height:20px; padding:0 6px; border-radius:5px; border:1px solid var(--line);
             background:var(--palette-control,transparent); font-size:10.5px; line-height:1;
-            display:inline-flex; align-items:center; justify-content:center; }
+            display:inline-flex; align-items:center; justify-content:center; gap:3px; white-space:nowrap; }
         .prompt-mini-btn:hover:not(:disabled) { border-color:var(--palette-line-strong,var(--line)); background:var(--palette-control-hover,color-mix(in srgb,currentColor 10%,transparent)); }
         .prompt-mini-btn.fill-btn { color:var(--accent); border-color:color-mix(in srgb,var(--accent) 40%,var(--line));
             background:color-mix(in srgb,var(--accent) 10%,transparent); }
         .prompt-mini-btn.fill-btn:hover:not(:disabled) { background:color-mix(in srgb,var(--accent) 22%,transparent); }
         .prompt-mini-btn.fill-btn:disabled { opacity:.38; cursor:not-allowed; }
+        .prompt-mini-btn.done { color:var(--palette-success,#74b484); border-color:color-mix(in srgb,var(--palette-success,#74b484) 48%,var(--line));
+            background:color-mix(in srgb,var(--palette-success,#74b484) 14%,transparent); font-weight:600; }
         pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--palette-fg,inherit); font:inherit;
-            font-size:var(--oneai-size-meta); line-height:1.48; user-select:text; }
-        .prompt-preview { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
+            font-size:var(--oneai-size-meta); line-height:1.48; user-select:text; cursor:text; }
+        .prompt-preview { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; cursor:pointer; }
         .prompt-expand-hint { align-self:flex-start; border:0; background:transparent; color:var(--accent); padding:1px 0 0;
             font-size:11px; opacity:.85; }
         .prompt-expand-hint:hover { opacity:1; text-decoration:underline; }
@@ -280,7 +282,7 @@ interface FloatingTooltip {
         .copy-menu button { border:0; background:transparent; padding:5px 8px; border-radius:6px; display:flex; align-items:center; gap:7px; text-align:start; }
         .copy-menu button:hover { background:var(--palette-hover,color-mix(in srgb,currentColor 8%,transparent)); }
         .status-msg { padding:16px 18px; margin:0; }
-        .error { color:var(--palette-danger,light-dark(#9b3448,#ffa7b3)); }
+        .error { color:var(--palette-danger,light-dark(#a4404f,#cc7480)); }
 
         /* 悬浮拆分卡片 Tooltip */
         .floating-tip { position:fixed; pointer-events:none; z-index:99; padding:8px 10px; border-radius:10px;
@@ -342,11 +344,11 @@ interface FloatingTooltip {
                         <div class="prompt-meta">
                             <span class="prompt-meta-left">
                                 <span class="prompt-index">#{{ prompt.order }}</span>
-                                <time *ngIf="prompt.at" class="prompt-time" [title]="prompt.at | date:'yyyy-MM-dd HH:mm:ss'">{{ formatPromptTime(prompt.at) }}</time>
+                                <time *ngIf="prompt.timeLabel" class="prompt-time" [title]="prompt.fullTimeLabel">{{ prompt.timeLabel }}</time>
                             </span>
-                            <span class="prompt-actions">
-                                <button type="button" class="prompt-mini-btn fill-btn" [disabled]="!canBackfill" [title]="backfillTitle" (click)="$event.stopPropagation(); backfillDirect(prompt.text)">{{ i18n.text('回填', 'Fill') }}</button>
-                                <button type="button" class="prompt-mini-btn" (click)="$event.stopPropagation(); copyDirect(prompt.text)">{{ i18n.text('复制', 'Copy') }}</button>
+                            <span class="prompt-actions" [class.has-feedback]="copiedOrder === prompt.order || filledOrder === prompt.order">
+                                <button type="button" class="prompt-mini-btn fill-btn" [class.done]="filledOrder === prompt.order" [disabled]="!canBackfill && filledOrder !== prompt.order" [title]="backfillTitle" (click)="$event.stopPropagation(); backfillDirect(prompt.text, prompt.order)">{{ filledOrder === prompt.order ? i18n.text('✓ 已回填', '✓ Filled') : i18n.text('回填', 'Fill') }}</button>
+                                <button type="button" class="prompt-mini-btn" [class.done]="copiedOrder === prompt.order" (click)="$event.stopPropagation(); copyDirect(prompt.text, prompt.order)">{{ copiedOrder === prompt.order ? i18n.text('✓ 已复制', '✓ Copied') : i18n.text('复制', 'Copy') }}</button>
                             </span>
                         </div>
                         <pre *ngIf="prompt.open; else excerpt">{{ prompt.text }}</pre>
@@ -361,7 +363,7 @@ interface FloatingTooltip {
             </div>
             <footer class="panel-footer history-footer">
                 <span>{{ i18n.text('共 ' + filteredPrompts.length + ' 条 · 点击展开', filteredPrompts.length + ' prompts · Click to expand') }}</span>
-                <span *ngIf="copyStatus" role="status" [style.color]="copyStatusError ? 'var(--palette-danger,#fb7185)' : 'var(--palette-success,#34d399)'">{{ copyStatus }}</span>
+                <span *ngIf="copyStatus" role="status" [style.color]="copyStatusError ? 'var(--palette-danger,#cc7480)' : 'var(--palette-success,#74b484)'">{{ copyStatus }}</span>
             </footer>
         </ng-container>
 
@@ -568,7 +570,7 @@ interface FloatingTooltip {
                                 (mouseenter)="showSegmentTip($event, 'input', i18n.text('输入 (Input Tokens)', 'Input Tokens'), 'var(--accent)', data.totals.input, data.totals.tokens, data.models)"
                                 (mouseleave)="hideTip()"></div>
                             <div class="stacked-seg seg-cached" [style.width.%]="(data.totals.cached / data.totals.tokens) * 100"
-                                (mouseenter)="showSegmentTip($event, 'cached', i18n.text('缓存读取 (Cached Read)', 'Cached Read'), 'var(--palette-success,#34d399)', data.totals.cached, data.totals.tokens, data.models)"
+                                (mouseenter)="showSegmentTip($event, 'cached', i18n.text('缓存读取 (Cached Read)', 'Cached Read'), 'var(--palette-success,#74b484)', data.totals.cached, data.totals.tokens, data.models)"
                                 (mouseleave)="hideTip()"></div>
                             <div class="stacked-seg seg-output" [style.width.%]="(data.totals.output / data.totals.tokens) * 100"
                                 (mouseenter)="showSegmentTip($event, 'output', i18n.text('输出 (Output Tokens)', 'Output Tokens'), 'var(--palette-violet,#a78bfa)', data.totals.output, data.totals.tokens, data.models)"
@@ -582,7 +584,7 @@ interface FloatingTooltip {
                                 <span class="quiet">({{ (data.totals.input / data.totals.tokens) * 100 | number:'1.1-1' }}%)</span>
                             </span>
                             <span class="comp-item"
-                                (mouseenter)="showSegmentTip($event, 'cached', i18n.text('缓存读取 (Cached Read)', 'Cached Read'), 'var(--palette-success,#34d399)', data.totals.cached, data.totals.tokens, data.models)"
+                                (mouseenter)="showSegmentTip($event, 'cached', i18n.text('缓存读取 (Cached Read)', 'Cached Read'), 'var(--palette-success,#74b484)', data.totals.cached, data.totals.tokens, data.models)"
                                 (mouseleave)="hideTip()">
                                 <span class="comp-dot seg-cached"></span>{{ i18n.text('缓存读取', 'Cached') }} <strong>{{ compact.format(data.totals.cached) }}</strong>
                                 <span class="quiet">({{ (data.totals.cached / data.totals.tokens) * 100 | number:'1.1-1' }}%)</span>
@@ -661,8 +663,8 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
     @Input() project?: Project;
     @Output() readonly filled = new EventEmitter<void>();
     @Output() readonly scopeChanged = new EventEmitter<{ kind: 'project' | 'session'; label: string; cli?: string }>();
-    prompts: (SessionPrompt & { order: number; preview: string; open: boolean; expandable: boolean })[] = [];
-    filteredPrompts: (SessionPrompt & { order: number; preview: string; open: boolean; expandable: boolean })[] = [];
+    prompts: (SessionPrompt & { order: number; preview: string; open: boolean; expandable: boolean; timeLabel: string; fullTimeLabel: string })[] = [];
+    filteredPrompts: (SessionPrompt & { order: number; preview: string; open: boolean; expandable: boolean; timeLabel: string; fullTimeLabel: string })[] = [];
     historyQuery = '';
     sessionOptions: SessionOption[] = [];
     private usageCache = new Map<string, SessionUsageRows>();
@@ -681,6 +683,13 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
     error = '';
     copyStatus = '';
     copyStatusError = false;
+    copiedOrder?: number;
+    filledOrder?: number;
+    private copyFeedbackTimer?: ReturnType<typeof setTimeout>;
+    private fillFeedbackTimer?: ReturnType<typeof setTimeout>;
+    private fillCloseTimer?: ReturnType<typeof setTimeout>;
+    private cachedBackfillAt = 0;
+    private cachedBackfillState: { ok: boolean; reason?: 'no-session' | 'not-ready' | 'bracketed-unsupported' } = { ok: false, reason: 'no-session' };
     openMenu: 'project' | 'session' | 'model' | '' = '';
     menuLeft = 0;
     menuTop = 0;
@@ -761,10 +770,10 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
     }
 
     togglePromptCard(event: MouseEvent, prompt: { open: boolean; expandable: boolean }): void {
-        if (!prompt.expandable) return;
         const target = event.target as HTMLElement | null;
         if (target?.closest('button')) return;
         if (window.getSelection()?.toString()) return;
+        if (!prompt.expandable) return;
         prompt.open = !prompt.open;
     }
 
@@ -878,6 +887,7 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
         this.filteredPrompts = [];
         this.openMenu = '';
         this.tooltip = undefined;
+        this.cachedBackfillAt = 0;
         this.usageCache.clear();
         void this.load(true);
     }
@@ -886,6 +896,9 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
         this.loadId++;
         this.usageCache.clear();
         this.rows = [];
+        if (this.copyFeedbackTimer) clearTimeout(this.copyFeedbackTimer);
+        if (this.fillFeedbackTimer) clearTimeout(this.fillFeedbackTimer);
+        if (this.fillCloseTimer) clearTimeout(this.fillCloseTimer);
         this.langSubscription?.unsubscribe();
     }
 
@@ -915,12 +928,21 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
         menu.style.top = `${Math.max(8, Math.min(pointer?.clientY ?? anchor.bottom, window.innerHeight - menu.offsetHeight - 8))}px`;
     }
 
+    private readBackfillState(): { ok: boolean; reason?: 'no-session' | 'not-ready' | 'bracketed-unsupported' } {
+        const now = Date.now();
+        if (now - this.cachedBackfillAt >= 250) {
+            this.cachedBackfillState = this.workspace.backfillStatus();
+            this.cachedBackfillAt = now;
+        }
+        return this.cachedBackfillState;
+    }
+
     get canBackfill(): boolean {
-        return this.workspace.canBackfillPrompt();
+        return this.readBackfillState().ok;
     }
 
     get backfillTitle(): string {
-        const status = this.workspace.backfillStatus();
+        const status = this.readBackfillState();
         if (status.ok) {
             return this.i18n.text('回填到当前聚焦的 AI 会话输入框（不自动提交）', 'Fill into currently focused AI session input without sending');
         }
@@ -948,12 +970,27 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
         this.backfillDirect(text);
     }
 
-    backfillDirect(text: string): void {
+    backfillDirect(text: string, order?: number): void {
+        this.cachedBackfillAt = 0;
         const result = this.workspace.backfillPrompt(text);
         if (result.ok) {
             this.copyStatusError = false;
             this.copyStatus = this.i18n.text('已回填到当前聚焦会话', 'Filled into focused session');
-            this.filled.emit();
+            if (order !== undefined) {
+                this.filledOrder = order;
+                if (this.fillFeedbackTimer) clearTimeout(this.fillFeedbackTimer);
+                this.fillFeedbackTimer = setTimeout(() => {
+                    if (this.filledOrder === order) this.filledOrder = undefined;
+                    this.cdr.markForCheck();
+                }, 1600);
+                if (this.fillCloseTimer) clearTimeout(this.fillCloseTimer);
+                this.fillCloseTimer = setTimeout(() => {
+                    this.fillCloseTimer = undefined;
+                    this.filled.emit();
+                }, 420);
+            } else {
+                this.filled.emit();
+            }
             return;
         }
         this.copyStatusError = true;
@@ -968,11 +1005,19 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
         }
     }
 
-    copyDirect(text: string): void {
+    copyDirect(text: string, order?: number): void {
         try {
             this.workspace.platform.setClipboard({ text });
             this.copyStatusError = false;
             this.copyStatus = this.i18n.text('已复制提示词', 'Copied');
+            if (order !== undefined) {
+                this.copiedOrder = order;
+                if (this.copyFeedbackTimer) clearTimeout(this.copyFeedbackTimer);
+                this.copyFeedbackTimer = setTimeout(() => {
+                    if (this.copiedOrder === order) this.copiedOrder = undefined;
+                    this.cdr.markForCheck();
+                }, 1600);
+            }
         } catch {
             this.copyStatusError = true;
             this.copyStatus = this.i18n.text('无法写入剪贴板', 'Failed to copy');
@@ -1019,7 +1064,7 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
     reloadUsage(): void {
         this.usageCache.clear();
         this.workspace.clearHistoryCache(this.currentProject?.distro);
-        void this.load(false);
+        void this.load(false, true);
     }
 
     showDayTip(event: MouseEvent, day: DailyUsageCell | DailySeriesBar): void {
@@ -1118,7 +1163,7 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
         this.report = summarizeUsage(this.rows, this.model, this.period, new Date(), this.i18n.lang);
     }
 
-    async load(initializeScope = false): Promise<void> {
+    async load(initializeScope = false, forceRefresh = false): Promise<void> {
         const id = ++this.loadId;
         this.loading = true;
         this.error = '';
@@ -1141,15 +1186,30 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
                     if (id === this.loadId) {
                         this.prompts = prompts.map((prompt, index) => {
                             const excerpt = Array.from(prompt.text.replace(/\s+/g, ' ').trim());
+                            let fullTimeLabel = '';
+                            if (prompt.at) {
+                                const d = new Date(prompt.at);
+                                const pad = (n: number) => String(n).padStart(2, '0');
+                                fullTimeLabel = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+                            }
                             return {
                                 ...prompt,
                                 order: index + 1,
                                 preview: excerpt.slice(0, 140).join('') + (excerpt.length > 140 ? '…' : ''),
                                 open: false,
                                 expandable: excerpt.length > 56 || /\r?\n/.test(prompt.text),
+                                timeLabel: this.formatPromptTime(prompt.at),
+                                fullTimeLabel,
                             };
                         }).reverse();
+                        this.cachedBackfillAt = 0;
                         this.rebuildFilteredPrompts();
+                        if (session && !('scope' in session)) {
+                            session.promptCount = prompts.length;
+                            if (prompts.length > 0 && session.detail?.promptCount !== prompts.length) {
+                                session.detail = { ...(session.detail ?? {}), promptCount: prompts.length };
+                            }
+                        }
                     }
                 }
                 return;
@@ -1166,13 +1226,34 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
             const project = this.workspace.projects.find(item => item.id === this.projectId) ?? this.workspace.projects[0];
             if (project) this.projectId = project.id;
 
-            const fetched = project
-                ? (await this.workspace.projectSessions(project, usageSessionLimit + 1 + this.workspace.removedSessions.length))
-                    .filter(item => !this.workspace.isHistoryRemoved(item))
-                : entry ? [entry] : [];
+            const preloaded = !forceRefresh && project ? this.workspace.getCachedProjectUsage(project.id) : undefined;
+            const runningKeys = new Set<string>();
+            if (project) {
+                for (const task of this.workspace.tasksFor(project)) {
+                    if (task.status !== 'running') continue;
+                    const sid = task.cliSession?.id ?? task.codex?.sessionId;
+                    if (sid) runningKeys.add(sid.toLowerCase());
+                }
+            }
+            if (preloaded) {
+                for (const [key, entries] of preloaded.rows.entries()) {
+                    const sid = key.slice(key.lastIndexOf('|') + 1).toLowerCase();
+                    if (!runningKeys.has(sid)) {
+                        this.usageCache.set(key, { id: key, entries });
+                    }
+                }
+            }
+
+            const usePreloadedList = Boolean(preloaded && preloaded.sessions.length && Date.now() - preloaded.loadedAt < 30_000);
+            const fetched = usePreloadedList
+                ? preloaded!.sessions
+                : project
+                    ? (await this.workspace.projectSessions(project, usageSessionLimit + 1 + this.workspace.removedSessions.length))
+                        .filter(item => !this.workspace.isHistoryRemoved(item))
+                    : entry ? [entry] : [];
             if (id !== this.loadId) return;
 
-            this.limited = fetched.length > usageSessionLimit;
+            this.limited = usePreloadedList ? preloaded!.limited : fetched.length > usageSessionLimit;
             const covered = fetched.slice(0, usageSessionLimit);
             const options = covered.map(item => this.optionFor(item));
             if (entry && (!project || this.workspace.historyProject(entry)?.id === project.id)) {
@@ -1185,7 +1266,7 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
             }
             this.emitScope();
 
-            await this.applySessionScope(id);
+            await this.applySessionScope(id, project?.id, covered);
         } catch {
             if (id === this.loadId) this.error = this.i18n.text('无法读取当前会话数据。', 'Unable to load session data.');
         } finally {
@@ -1196,7 +1277,7 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
         }
     }
 
-    private async applySessionScope(id: number): Promise<void> {
+    private async applySessionScope(id: number, cacheProjectId?: string, coveredEntries?: HistoryEntry[]): Promise<void> {
         const targets = this.sessionKey
             ? this.sessionOptions.filter(item => item.key === this.sessionKey)
             : this.sessionOptions;
@@ -1205,21 +1286,31 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
         this.totalTargetCount = targets.length;
         this.rows = [];
         try {
-            for (let start = 0; start < targets.length && id === this.loadId; start += 12) {
-                const chunk = await Promise.all(targets.slice(start, start + 12).map(async item => {
-                    const cached = this.usageCache.get(item.key);
-                    if (cached) return cached;
-                    const row: SessionUsageRows = { id: item.key, entries: await this.workspace.sessionUsage(item.entry) };
-                    this.usageCache.set(item.key, row);
-                    return row;
-                }));
-                if (id === this.loadId) {
-                    this.rows = [...this.rows, ...chunk];
-                    this.loadedCount = this.rows.length;
-                    this.cdr.detectChanges();
+            const allCached = targets.length > 0 && targets.every(item => this.usageCache.has(item.key));
+            if (allCached) {
+                this.rows = targets.map(item => this.usageCache.get(item.key)!);
+                this.loadedCount = this.rows.length;
+            } else {
+                for (let start = 0; start < targets.length && id === this.loadId; start += 12) {
+                    const chunk = await Promise.all(targets.slice(start, start + 12).map(async item => {
+                        const cached = this.usageCache.get(item.key);
+                        if (cached) return cached;
+                        const row: SessionUsageRows = { id: item.key, entries: await this.workspace.sessionUsage(item.entry) };
+                        this.usageCache.set(item.key, row);
+                        return row;
+                    }));
+                    if (id === this.loadId) {
+                        this.rows = [...this.rows, ...chunk];
+                        this.loadedCount = this.rows.length;
+                        this.cdr.detectChanges();
+                    }
                 }
             }
             if (id === this.loadId) {
+                if (cacheProjectId && !this.sessionKey && coveredEntries) {
+                    const map = new Map(this.rows.map(row => [row.id, row.entries]));
+                    this.workspace.putCachedProjectUsage(cacheProjectId, coveredEntries, map, this.limited);
+                }
                 this.models = [...new Set(this.rows.flatMap(row => row.entries.map(item => item.model)))].sort();
                 if (!this.models.includes(this.model)) this.model = '';
                 this.updateReport();

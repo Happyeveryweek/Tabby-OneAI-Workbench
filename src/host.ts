@@ -45,9 +45,19 @@ export interface Tab {
     readonly focusChanged$?: Observable<Tab>;
 }
 
+export interface TerminalLinkHandler {
+    allowNonHttpProtocols?: boolean;
+    activate(event: MouseEvent, text: string, range?: unknown): void;
+    hover?(event: MouseEvent, text: string, range?: unknown): void;
+    leave?(event: MouseEvent, text: string, range?: unknown): void;
+}
+
 export interface TerminalScreen {
     readonly rows: number;
     readonly element?: HTMLElement;
+    readonly options?: {
+        linkHandler?: TerminalLinkHandler | null;
+    };
     readonly buffer: {
         readonly active: {
             readonly type?: 'normal' | 'alternate';
@@ -91,12 +101,14 @@ interface Platform {
     setClipboard(content: { text: string }): void;
     listFonts(): Promise<string[]>;
     openPath?(path: string): void;
+    showItemInFolder?(path: string): void;
 }
 
 export interface HostConfig {
     readonly changed$: Observable<void>;
     store: {
         hotkeys: Record<string, unknown>;
+        clickableLinks?: { modifier?: string | null };
         terminal: { fontFamily: string; fontSize: number; linePadding: number; cursor: string; cursorBlink: boolean; showTabProfileIcon: boolean; hideTabIndex?: boolean };
     };
     save(): Promise<void>;
