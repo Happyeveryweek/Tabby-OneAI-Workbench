@@ -369,15 +369,68 @@ function buildCodexQuota(pools: QuotaPool[], fallbackUpdatedAt: number, source: 
     };
 }
 
+export function isCodexWindowFresh(quota: Quota | undefined, window: QuotaWindow, key: 'fiveHour' | 'weekly', now = Date.now()): boolean {
+    const spanMs = (key === 'fiveHour' ? 5 : 168) * 3600000;
+    const fallbackExpiry = (quota?.updatedAt ?? 0) + spanMs;
+    if (window.remaining === 100) return fallbackExpiry > now;
+    const expiry = window.resetsAt ?? fallbackExpiry;
+    return expiry > now;
+}
+
+export function hasStaleActiveCodexWindow(quota?: Quota, now = Date.now()): boolean {
+    if (!quota) return false;
+    if (quota.fiveHour || quota.weekly) {
+        if (quota.fiveHour && !isCodexWindowFresh(quota, quota.fiveHour, 'fiveHour', now)) return true;
+        if (quota.weekly && !isCodexWindowFresh(quota, quota.weekly, 'weekly', now)) return true;
+        return false;
+    }
+    const active = quota.pools?.find(pool => pool.active);
+    if (!active) return false;
+    if (active.fiveHour && !isCodexWindowFresh(quota, active.fiveHour, 'fiveHour', now)) return true;
+    if (active.weekly && !isCodexWindowFresh(quota, active.weekly, 'weekly', now)) return true;
+    return false;
+}
+
+export function hasStaleCodexWindow(quota?: Quota, now = Date.now()): boolean {
+    if (!quota) return false;
+    if (quota.fiveHour && !isCodexWindowFresh(quota, quota.fiveHour, 'fiveHour', now)) return true;
+    if (quota.weekly && !isCodexWindowFresh(quota, quota.weekly, 'weekly', now)) return true;
+    for (const pool of quota.pools ?? []) {
+        if (pool.fiveHour && !isCodexWindowFresh(quota, pool.fiveHour, 'fiveHour', now)) return true;
+        if (pool.weekly && !isCodexWindowFresh(quota, pool.weekly, 'weekly', now)) return true;
+    }
+    return false;
+}
+
+function mergeQuotaAccountInfo(primary?: QuotaAccount, fallback?: QuotaAccount): QuotaAccount | undefined {
+    if (!primary) return fallback;
+    if (!fallback) return primary;
+    const email = primary.email ?? fallback.email;
+    const plan = primary.plan ?? fallback.plan;
+    const workspace = primary.workspace ?? fallback.workspace;
+    const creditsBalance = primary.creditsBalance ?? fallback.creditsBalance;
+    if (!email && !plan && !workspace && !creditsBalance) return undefined;
+    return {
+        ...(email ? { email } : {}),
+        ...(plan ? { plan } : {}),
+        ...(workspace ? { workspace } : {}),
+        ...(creditsBalance ? { creditsBalance } : {}),
+    };
+}
+
 export function mergeCodexQuotas(...candidates: (Quota | undefined)[]): Quota | undefined {
     const valid = candidates.filter((item): item is Quota => Boolean(item && Number.isFinite(item.updatedAt)));
     if (!valid.length) return undefined;
     const sorted = [...valid].sort((a, b) => a.updatedAt - b.updatedAt);
     const newest = sorted[sorted.length - 1];
-    const bestAccount = [...sorted].reverse().find(item => item.account)?.account;
-    // Only replace the full pool list when a live Codex RPC snapshot explicitly carries a complete multi-pool map.
-    if (newest.source === 'codex' && newest.authoritativePools && (newest.pools?.length ?? 0) > 1) {
-        return bestAccount && !newest.account ? { ...newest, account: bestAccount } : newest;
+    let bestAccount: QuotaAccount | undefined;
+    for (let i = sorted.length - 1; i >= 0; i--) {
+        bestAccount = mergeQuotaAccountInfo(bestAccount, sorted[i].account);
+    }
+    // Replace the full pool list when a live Codex RPC snapshot explicitly carries an authoritative rateLimitsByLimitId map.
+    if (newest.source === 'codex' && newest.authoritativePools && (newest.pools?.length ?? 0) > 0) {
+        const account = mergeQuotaAccountInfo(newest.account, bestAccount);
+        return account ? { ...newest, account } : newest;
     }
     const poolsById = new Map<string, { pool: QuotaPool; updatedAt: number; source: Quota['source'] }>();
     for (const candidate of sorted) {

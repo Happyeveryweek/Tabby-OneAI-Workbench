@@ -11,12 +11,12 @@ import type { Command, GitStatus, Project } from './commands';
 import { CodexService, codexTerminalTitle, codexTitleOption, defaultAccount, equalPath, isCodex, withinProject } from './codex';
 import type { CodexActivity, CodexScope, HistoryEntry } from './codex';
 import type { Quota, QuotaPool, QuotaWindow, SessionDetails, UsageEntry } from './codex-data';
-import { clip, hasUnprintableTitleChars, isAbortMessage, localHistory, sessionIdPattern } from './codex-data';
+import { clip, hasStaleActiveCodexWindow, hasStaleCodexWindow, hasUnprintableTitleChars, isAbortMessage, localHistory, mergeCodexQuotas, sessionIdPattern } from './codex-data';
 import { CliHistory } from './cli-history';
 import type { CliSession } from './cli-history';
 import { extractMeterSettingsArg, prepareAgyMeter, recoverAgyMeter, watchAgyMeterFile } from './agy-meter';
 import { prepareAgyWslClipboard } from './agy-wsl-clipboard';
-import { agyQuotaForModel, agyQuotaSignature, hasStaleAgyWindow, parseAgyUsage, preferAgyQuota } from './agy-status';
+import { agyQuotaForModel, agyQuotaSignature, hasStaleActiveAgyWindow, hasStaleAgyWindow, parseAgyUsage, preferAgyQuota } from './agy-status';
 import type { AgyStatus } from './agy-status';
 import { CliDirectories, configurableCli, directoryVariables } from './cli-directories';
 import { WorkbenchI18n } from './i18n';
@@ -1000,6 +1000,7 @@ export class WorkspaceService implements OnDestroy {
     private readonly sharedAgyQuota = new Map<string, Quota>();
     private readonly agyUsageInFlight = new Map<string, Promise<Quota | undefined>>();
     private readonly agyAutoRefreshState = new Map<string, { at: number; failures: number }>();
+    private readonly codexAutoRefreshState = new Map<string, { at: number; failures: number }>();
     private readonly paneScrollState = new Map<string, { atBottom: boolean; line: number }>();
     private readonly pendingInitialScroll = new Set<string>();
     private restoreScrollCleanup?: () => void;
@@ -1087,7 +1088,10 @@ export class WorkspaceService implements OnDestroy {
                         this.visibilityFlushTimer = undefined;
                         if (this.isWindowHidden()) return;
                         this.flushPendingVisibleDetails();
-                        if (this.selected) void this.maybeAutoRefreshAgyQuota(this.selected);
+                        if (this.selected) {
+                            void this.maybeAutoRefreshAgyQuota(this.selected);
+                            void this.maybeAutoRefreshCodexQuota(this.selected);
+                        }
                         const activeProject = this.selected ? this.projectFor(this.selected) : undefined;
                         if (activeProject) void this.refreshProjectGit(activeProject, 15_000);
                     }, 200);
@@ -1211,8 +1215,11 @@ export class WorkspaceService implements OnDestroy {
         if (foreground && now - (this.detailTime.get(foreground.id) ?? 0) >= this.detailIntervalFor(foreground, true)) {
             void this.updateDetails(foreground);
         }
-        if (foreground && cliBrand(foreground.executable)?.executable === 'agy' && hasStaleAgyWindow(foreground.detail?.quota, now)) {
+        if (foreground && cliBrand(foreground.executable)?.executable === 'agy') {
             void this.maybeAutoRefreshAgyQuota(foreground);
+        }
+        if (foreground?.codex) {
+            void this.maybeAutoRefreshCodexQuota(foreground);
         }
         const background = this.tasks.filter(task => task.status === 'running' && task !== foreground);
         const count = Math.min(background.length, 3);
@@ -2428,7 +2435,9 @@ export class WorkspaceService implements OnDestroy {
         if (this.authWaitingTasks.has(task.id) || this.activeAgyReauth(task.id)) return;
         this.syncTaskSharedAgyQuota(task);
         const now = Date.now();
-        if (!task.detail?.quota || !hasStaleAgyWindow(task.detail.quota, now)) return;
+        const hasQuota = Boolean(task.detail?.quota);
+        const needsMissingRefresh = !hasQuota && task.status === 'running' && Boolean(task.startedAt && now - task.startedAt >= 15_000);
+        if (hasQuota ? !hasStaleActiveAgyWindow(task.detail?.quota, now) : !needsMissingRefresh) return;
         const project = this.projectFor(task);
         if (!project) return;
         const key = this.authRuntimeKey(task) ?? `${project.distro?.toLowerCase() ?? 'windows'}:agy`;
@@ -2439,21 +2448,117 @@ export class WorkspaceService implements OnDestroy {
             if (prev && now - prev.at < backoff) return;
             this.agyAutoRefreshState.set(key, { at: now, failures: (prev?.failures ?? 0) + 1 });
         }
-        const live = await this.fetchLiveAgyQuota(task, project);
-        if (!live) return;
-        const shared = this.sharedAgyQuota.get(key);
-        const baseline = preferAgyQuota(task.detail?.quota, shared, Date.now());
-        const merged = preferAgyQuota(baseline, live, Date.now(), { preferCandidateOnTie: true }) ?? live;
-        if (!hasStaleAgyWindow(merged)) {
-            this.agyAutoRefreshState.set(key, { at: Date.now(), failures: 0 });
+        const markedRefreshing = !task.refreshing;
+        if (markedRefreshing) {
+            this.zone.run(() => { task.refreshing = true; });
         }
+        try {
+            const live = await this.fetchLiveAgyQuota(task, project);
+            if (!live) return;
+            const shared = this.sharedAgyQuota.get(key);
+            const baseline = preferAgyQuota(task.detail?.quota, shared, Date.now());
+            const merged = preferAgyQuota(baseline, live, Date.now(), { preferCandidateOnTie: true }) ?? live;
+            const activeQuota = agyQuotaForModel(merged, task.detail?.model);
+            if (!hasStaleActiveAgyWindow(activeQuota)) {
+                this.agyAutoRefreshState.set(key, { at: Date.now(), failures: 0 });
+            }
+            this.zone.run(() => {
+                task.detail = {
+                    ...task.detail,
+                    quota: activeQuota,
+                };
+                this.broadcastAgyQuota(task, merged, true);
+            });
+        } finally {
+            if (markedRefreshing) {
+                this.zone.run(() => { task.refreshing = false; });
+            }
+        }
+    }
+
+    private codexScopeKey(task: Task, project?: Project): string | undefined {
+        if (!task.codex) return undefined;
+        const owner = project ?? this.projectFor(task);
+        if (!owner) return undefined;
+        return `${owner.distro ?? 'windows'}|${task.codex.accountId || defaultAccount}`;
+    }
+
+    private syncTaskSharedCodexQuota(task: Task): void {
+        const scopeKey = this.codexScopeKey(task);
+        if (!scopeKey) return;
+        const shared = this.codex.cachedQuota(scopeKey);
+        if (!shared) return;
+        const merged = mergeCodexQuotas(task.detail?.quota, shared);
+        if (!merged) return;
+        const nextDetail: SessionDetails = { ...task.detail, quota: merged };
+        if (sessionDetailEqual(task.detail, nextDetail)) return;
         this.zone.run(() => {
-            task.detail = {
-                ...task.detail,
-                quota: agyQuotaForModel(merged, task.detail?.model),
-            };
-            this.broadcastAgyQuota(task, merged, true);
+            task.detail = nextDetail;
         });
+    }
+
+    private broadcastCodexQuota(scopeKey: string, freshQuota: Quota): void {
+        const now = Date.now();
+        if (!hasStaleCodexWindow(freshQuota, now)) {
+            this.codexAutoRefreshState.delete(scopeKey);
+        }
+        for (const other of this.tasks) {
+            if (!other.codex || (other.status !== 'running' && !other.dormant)) continue;
+            if (this.codexScopeKey(other) !== scopeKey) continue;
+            const merged = mergeCodexQuotas(other.detail?.quota, freshQuota);
+            if (!merged) continue;
+            const nextDetail: SessionDetails = { ...other.detail, quota: merged };
+            if (sessionDetailEqual(other.detail, nextDetail)) continue;
+            other.detail = nextDetail;
+        }
+    }
+
+    private async maybeAutoRefreshCodexQuota(task: Task | null | undefined): Promise<void> {
+        if (!task || !task.codex || this.isWindowHidden()) return;
+        if (this.authWaitingTasks.has(task.id)) return;
+        const project = this.projectFor(task);
+        if (!project) return;
+        const scopeKey = this.codexScopeKey(task, project);
+        if (!scopeKey) return;
+        this.syncTaskSharedCodexQuota(task);
+        const now = Date.now();
+        const hasQuota = Boolean(task.detail?.quota);
+        const needsMissingRefresh = !hasQuota && task.status === 'running' && Boolean(task.startedAt && now - task.startedAt >= 15_000);
+        if (hasQuota && !hasStaleActiveCodexWindow(task.detail?.quota, now)) {
+            this.codexAutoRefreshState.delete(scopeKey);
+            return;
+        }
+        if (!hasQuota && !needsMissingRefresh) return;
+        const hasInflight = this.codex.hasPendingRefresh(scopeKey);
+        if (!hasInflight) {
+            const prev = this.codexAutoRefreshState.get(scopeKey);
+            const backoff = prev ? Math.min(10 * 60_000, 30_000 * Math.pow(2, Math.max(0, prev.failures - 1))) : 0;
+            if (prev && now - prev.at < backoff) return;
+            this.codexAutoRefreshState.set(scopeKey, { at: now, failures: (prev?.failures ?? 0) + 1 });
+        }
+        const markedRefreshing = !task.refreshing;
+        if (markedRefreshing) {
+            this.zone.run(() => { task.refreshing = true; });
+        }
+        try {
+            const scope = await this.codex.scope(project.distro, task.codex.accountId);
+            const result = await this.codex.refresh(scope, task.codex.sessionId);
+            if (!result.ok || !result.quota) return;
+            const quota = result.quota;
+            if (!hasStaleActiveCodexWindow(quota)) {
+                this.codexAutoRefreshState.delete(scope.key);
+            }
+            this.zone.run(() => {
+                const merged = mergeCodexQuotas(task.detail?.quota, quota) ?? quota;
+                task.detail = { ...task.detail, quota: merged };
+                this.broadcastCodexQuota(scope.key, merged);
+            });
+        } catch { /* Account or runtime may be temporarily unavailable. */ }
+        finally {
+            if (markedRefreshing) {
+                this.zone.run(() => { task.refreshing = false; });
+            }
+        }
     }
 
     async refreshQuota(task: Task): Promise<void> {
@@ -2468,11 +2573,20 @@ export class WorkspaceService implements OnDestroy {
         try {
             if (task.codex) {
                 const scope = await this.codex.scope(project.distro, task.codex.accountId);
-                const success = await this.codex.refresh(scope, task.codex.sessionId);
+                const result = await this.codex.refresh(scope, task.codex.sessionId);
                 this.zone.run(() => {
-                    task.refreshMessage = success
-                        ? this.i18n.text('额度已刷新', 'Quota refreshed')
-                        : this.i18n.text('Codex 当前未返回额度', 'Codex did not return quota data');
+                    if (result.ok && result.quota) {
+                        const merged = mergeCodexQuotas(task.detail?.quota, result.quota) ?? result.quota;
+                        task.detail = { ...task.detail, quota: merged };
+                        this.broadcastCodexQuota(scope.key, merged);
+                        task.refreshMessage = this.i18n.text('额度已刷新', 'Quota refreshed');
+                    } else if (result.reason === 'timeout') {
+                        task.refreshMessage = this.i18n.text('Codex 额度请求超时，请检查代理或稍后重试', 'Codex quota request timed out');
+                    } else if (result.reason === 'network') {
+                        task.refreshMessage = this.i18n.text('Codex 额度网络请求失败，请检查代理后重试', 'Codex quota network request failed');
+                    } else {
+                        task.refreshMessage = this.i18n.text('Codex 当前未返回额度', 'Codex did not return quota data');
+                    }
                 });
                 await this.updateDetails(task, true, false, true);
                 return;
@@ -2818,6 +2932,7 @@ export class WorkspaceService implements OnDestroy {
                 void this.updateDetails(task, !task.detail);
             }
             void this.maybeAutoRefreshAgyQuota(task);
+            void this.maybeAutoRefreshCodexQuota(task);
             const activeProject = this.projectFor(task);
             if (activeProject && previous?.projectId !== activeProject.id) {
                 this.scheduleUsagePreload(activeProject);
@@ -2963,7 +3078,7 @@ export class WorkspaceService implements OnDestroy {
                     const enriched = preferAgyQuota(shared, detail.quota, now);
                     if (enriched && enriched !== shared) this.sharedAgyQuota.set(sharedKey, enriched);
                 }
-                if (this.selected === task && hasStaleAgyWindow(bestQuota, now)) {
+                if (this.selected === task && hasStaleActiveAgyWindow(bestQuota, now)) {
                     void this.maybeAutoRefreshAgyQuota(task);
                 }
             }
@@ -4229,7 +4344,12 @@ export class WorkspaceService implements OnDestroy {
             const detailChanged = !sessionDetailEqual(task.detail, detail);
             const sidebarTimeChanged = Math.floor((task.detail?.updatedAt ?? 0) / 60_000) !== Math.floor((detail?.updatedAt ?? 0) / 60_000);
             const promoteError = Boolean(detail?.hasError && task.status === 'running' && task.activity !== 'working' && task.activity !== 'waiting' && task.activity !== 'error');
-            if (!sessionChanged && !nameChanged && !detailChanged && !promoteError) return;
+            if (!sessionChanged && !nameChanged && !detailChanged && !promoteError) {
+                if (allowAutoRefresh && detail?.quota && hasStaleActiveCodexWindow(detail.quota)) {
+                    void this.maybeAutoRefreshCodexQuota(task);
+                }
+                return;
+            }
             this.zone.run(() => {
                 if (sessionChanged && sessionId) {
                     codex.sessionId = sessionId;
@@ -4257,6 +4377,9 @@ export class WorkspaceService implements OnDestroy {
                     task.detail = detail;
                     if (detail?.promptCount !== undefined) task.promptCount = detail.promptCount;
                 }
+                if (detail?.quota && !hasStaleCodexWindow(detail.quota)) {
+                    this.broadcastCodexQuota(scope.key, detail.quota);
+                }
                 if (promoteError) {
                     task.activity = 'error';
                     this.setTaskStatus(task, task.status);
@@ -4264,6 +4387,9 @@ export class WorkspaceService implements OnDestroy {
                     this.treeVersion++;
                 }
             });
+            if (allowAutoRefresh && detail?.quota && hasStaleActiveCodexWindow(detail.quota)) {
+                void this.maybeAutoRefreshCodexQuota(task);
+            }
         } catch { /* Account and session metadata can be temporarily unavailable. */ }
         finally {
             this.detailPending.delete(task.id);

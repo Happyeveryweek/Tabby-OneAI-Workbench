@@ -2322,14 +2322,14 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
                         <span class="metric-label">5h</span>
                         <span class="mini-bar" aria-hidden="true"><span class="mini-bar-fill" [ngClass]="tone(task.detail?.quota,'fiveHour')" [style.width.%]="usedPercentNum(task.detail?.quota,'fiveHour')"></span></span>
                         <strong [class]="tone(task.detail?.quota,'fiveHour')">{{ usedPercentage(task.detail?.quota,'fiveHour') }}</strong>
-                        <span class="reset-in" *ngIf="compactResetIn(task.detail?.quota,'fiveHour') as reset">{{ reset }}</span>
+                        <span class="reset-in" *ngIf="compactResetIn(task.detail?.quota,'fiveHour', task.refreshing) as reset">{{ reset }}</span>
                     </ng-container>
                     <span *ngIf="hasQuotaWindow(task.detail?.quota, 'fiveHour') && hasQuotaWindow(task.detail?.quota, 'weekly')" class="pill-sep" aria-hidden="true"></span>
                     <ng-container *ngIf="hasQuotaWindow(task.detail?.quota, 'weekly')">
                         <span class="metric-label">7d</span>
                         <span class="mini-bar" aria-hidden="true"><span class="mini-bar-fill" [ngClass]="tone(task.detail?.quota,'weekly')" [style.width.%]="usedPercentNum(task.detail?.quota,'weekly')"></span></span>
                         <strong [class]="tone(task.detail?.quota,'weekly')">{{ usedPercentage(task.detail?.quota,'weekly') }}</strong>
-                        <span class="reset-in" *ngIf="compactResetIn(task.detail?.quota,'weekly') as reset">{{ reset }}</span>
+                        <span class="reset-in" *ngIf="compactResetIn(task.detail?.quota,'weekly', task.refreshing) as reset">{{ reset }}</span>
                     </ng-container>
                 </button>
                 <span *ngIf="hasModel(task) || hasContext(task)" class="metric-pill model-group" [title]="contextTitle(task)">
@@ -2398,7 +2398,7 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
                                 <strong [class]="windowTone(task.detail?.quota, w5, 'fiveHour')">{{ windowUsedHeadline(task.detail?.quota, w5, 'fiveHour') }}</strong>
                                 <span *ngIf="windowRemainingSub(task.detail?.quota, w5, 'fiveHour') as rem" class="qp-used">{{ rem }}</span>
                             </span>
-                            <span class="qp-window-reset">{{ windowResetDetail(task.detail?.quota, w5, 'fiveHour') }}</span>
+                            <span class="qp-window-reset">{{ windowResetDetail(task.detail?.quota, w5, 'fiveHour', task.refreshing) }}</span>
                         </div>
                         <div class="qp-bar">
                             <span class="qp-bar-fill" [ngClass]="windowTone(task.detail?.quota, w5, 'fiveHour')" [style.width.%]="windowUsedPercentNum(task.detail?.quota, w5, 'fiveHour')"></span>
@@ -2411,7 +2411,7 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
                                 <strong [class]="windowTone(task.detail?.quota, w7, 'weekly')">{{ windowUsedHeadline(task.detail?.quota, w7, 'weekly') }}</strong>
                                 <span *ngIf="windowRemainingSub(task.detail?.quota, w7, 'weekly') as rem" class="qp-used">{{ rem }}</span>
                             </span>
-                            <span class="qp-window-reset">{{ windowResetDetail(task.detail?.quota, w7, 'weekly') }}</span>
+                            <span class="qp-window-reset">{{ windowResetDetail(task.detail?.quota, w7, 'weekly', task.refreshing) }}</span>
                         </div>
                         <div class="qp-bar">
                             <span class="qp-bar-fill" [ngClass]="windowTone(task.detail?.quota, w7, 'weekly')" [style.width.%]="windowUsedPercentNum(task.detail?.quota, w7, 'weekly')"></span>
@@ -2745,8 +2745,12 @@ export class StatusComponent implements OnInit, OnDestroy {
         return window.remaining < 25 ? 'danger' : window.remaining < 60 ? 'warn' : 'safe';
     }
 
-    windowResetDetail(quota: Quota | undefined, window: QuotaWindow, key: 'fiveHour' | 'weekly'): string {
-        if (!this.isFreshWindowObj(quota, window, key)) return this.i18n.text('点击刷新获取新周期', 'Refresh for new cycle');
+    windowResetDetail(quota: Quota | undefined, window: QuotaWindow, key: 'fiveHour' | 'weekly', refreshing = false): string {
+        if (!this.isFreshWindowObj(quota, window, key)) {
+            return refreshing
+                ? this.i18n.text('正在刷新新周期…', 'Refreshing new cycle…')
+                : this.i18n.text('点击刷新获取新周期', 'Refresh for new cycle');
+        }
         if (window.remaining === 100) return this.i18n.text('满额就绪', 'Full');
         if (!window.resetsAt) return '';
         const minutes = Math.max(1, Math.ceil((window.resetsAt - Date.now()) / 60000));
@@ -2854,13 +2858,16 @@ export class StatusComponent implements OnInit, OnDestroy {
     usedPercentage(quota: Quota | undefined, key: 'fiveHour' | 'weekly'): string {
         const window = this.freshWindow(quota, key);
         if (!window) return '—';
-        const used = Math.round(Math.min(100, Math.max(0, 100 - window.remaining)));
+        const used = Math.round(Math.min(100, Math.max(0, 100 - window.remaining)) * 10) / 10;
         return `${used}%`;
     }
 
-    compactResetIn(quota: Quota | undefined, key: 'fiveHour' | 'weekly'): string {
+    compactResetIn(quota: Quota | undefined, key: 'fiveHour' | 'weekly', refreshing = false): string {
         const window = this.freshWindow(quota, key);
-        if (!window) return quota?.[key] ? this.i18n.text('过期', 'Stale') : '';
+        if (!window) {
+            if (!quota?.[key]) return '';
+            return refreshing ? this.i18n.text('更新中', 'Updating') : this.i18n.text('过期', 'Stale');
+        }
         if (window.remaining === 100) return this.i18n.text('满额', 'Full');
         if (!window.resetsAt) return '';
         const minutes = Math.max(1, Math.ceil((window.resetsAt - Date.now()) / 60000));

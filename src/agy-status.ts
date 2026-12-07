@@ -30,6 +30,20 @@ export function isAgyWindowFresh(quota: Quota | undefined, window: QuotaWindow, 
     return expiry > now;
 }
 
+export function hasStaleActiveAgyWindow(quota?: Quota, now = Date.now()): boolean {
+    if (!quota) return false;
+    if (quota.fiveHour || quota.weekly) {
+        if (quota.fiveHour && !isAgyWindowFresh(quota, quota.fiveHour, 'fiveHour', now)) return true;
+        if (quota.weekly && !isAgyWindowFresh(quota, quota.weekly, 'weekly', now)) return true;
+        return false;
+    }
+    const active = quota.pools?.find(pool => pool.active);
+    if (!active) return false;
+    if (active.fiveHour && !isAgyWindowFresh(quota, active.fiveHour, 'fiveHour', now)) return true;
+    if (active.weekly && !isAgyWindowFresh(quota, active.weekly, 'weekly', now)) return true;
+    return false;
+}
+
 export function hasStaleAgyWindow(quota?: Quota, now = Date.now()): boolean {
     if (!quota) return false;
     if (quota.fiveHour && !isAgyWindowFresh(quota, quota.fiveHour, 'fiveHour', now)) return true;
