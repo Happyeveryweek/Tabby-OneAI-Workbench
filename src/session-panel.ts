@@ -5,8 +5,8 @@ import type { Project } from './commands';
 import type { HistoryEntry } from './codex';
 import type { SessionPrompt } from './codex-data';
 import { WorkbenchI18n } from './i18n';
-import { summarizeUsage, usagePeriods } from './usage-summary';
-import type { DailySeriesBar, DailyUsageCell, ModelUsageRow, SessionUsageRows, UsagePeriod } from './usage-summary';
+import { formatUsd, summarizeUsage, usagePeriods } from './usage-summary';
+import type { DailySeriesBar, DailyUsageCell, ModelUsageRow, SessionUsageRows, SessionUsageSummaryRow, UsagePeriod } from './usage-summary';
 import { WorkspaceService } from './workspace';
 import type { Task } from './workspace';
 
@@ -72,6 +72,8 @@ interface FloatingTooltip {
         .cselect-option.selected { background:var(--palette-selected,color-mix(in srgb,var(--accent) 18%,transparent));
             color:var(--palette-fg,inherit); font-weight:600; }
         .cselect-opt-label { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .cselect-opt-cost { font-family:var(--oneai-mono-font,Consolas,monospace); font-size:var(--oneai-size-small);
+            color:var(--palette-warning,#c9a265); font-variant-numeric:tabular-nums; flex:none; }
         .cselect-opt-meta { font-size:var(--oneai-size-small); padding:1px 5px; border-radius:5px;
             background:color-mix(in srgb,currentColor 8%,transparent); color:var(--palette-fg-subtle,inherit); flex:none; }
         .cselect-opt-check { width:14px; color:var(--accent); flex:none; text-align:center; }
@@ -112,17 +114,20 @@ interface FloatingTooltip {
         .segmented button[aria-pressed="true"] .seg-val { background:color-mix(in srgb,var(--accent) 22%,transparent); color:var(--accent); }
         .period-meta { display:flex; align-items:center; gap:8px; font-size:var(--oneai-size-caption); font-variant-numeric:tabular-nums; }
 
-        /* 4 张核心 KPI 卡片 */
-        .kpi-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px; }
+        /* 5 张核心 KPI 卡片 */
+        .kpi-grid { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:9px; }
         .kpi-card { padding:11px 13px; border-radius:9px; border:1px solid var(--line);
-            background:var(--palette-elevated,color-mix(in srgb,currentColor 4%,transparent)); display:flex; flex-direction:column; gap:3px; }
+            background:var(--palette-elevated,color-mix(in srgb,currentColor 4%,transparent)); display:flex; flex-direction:column; gap:3px; min-width:0; }
         .kpi-card.primary { background:linear-gradient(145deg,color-mix(in srgb,var(--accent) 12%,var(--palette-elevated,transparent)),var(--palette-elevated,transparent) 68%);
             border-color:color-mix(in srgb,var(--accent) 34%,var(--line)); }
-        .kpi-head { display:flex; justify-content:space-between; font-size:var(--oneai-size-caption);
+        .kpi-card.cost { background:linear-gradient(145deg,color-mix(in srgb,var(--palette-warning,#c9a265) 11%,var(--palette-elevated,transparent)),var(--palette-elevated,transparent) 70%);
+            border-color:color-mix(in srgb,var(--palette-warning,#c9a265) 34%,var(--line)); }
+        .kpi-head { display:flex; justify-content:space-between; gap:6px; font-size:var(--oneai-size-caption);
             color:var(--palette-fg-subtle,color-mix(in srgb,currentColor 70%,transparent)); }
-        .kpi-value { font-size:calc(var(--oneai-size) * 1.55); font-weight:700; letter-spacing:-.02em;
-            font-variant-numeric:tabular-nums; line-height:1.2; }
+        .kpi-value { font-size:calc(var(--oneai-size) * 1.5); font-weight:700; letter-spacing:-.02em;
+            font-variant-numeric:tabular-nums; line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
         .kpi-card.primary .kpi-value { color:var(--accent); }
+        .kpi-card.cost .kpi-value { color:var(--palette-warning,#c9a265); }
         .kpi-sub { font-size:var(--oneai-size-caption); color:var(--palette-fg-subtle,color-mix(in srgb,currentColor 70%,transparent));
             font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 
@@ -202,6 +207,22 @@ interface FloatingTooltip {
         tbody tr.active-row { background:var(--palette-selected,color-mix(in srgb,var(--accent) 16%,transparent)); }
         tbody tr:last-child td { border-bottom:0; }
         .model-name { font-family:var(--oneai-mono-font,Consolas,monospace); font-weight:600; }
+        .cost-cell { font-family:var(--oneai-mono-font,Consolas,monospace); font-weight:600; color:var(--palette-warning,#c9a265); white-space:nowrap; }
+        .cost-cell.unpriced { color:var(--palette-fg-subtle,inherit); opacity:.62; font-weight:400; }
+        .breakdown-tabs { display:inline-flex; padding:2px; border-radius:7px;
+            background:var(--palette-panel,color-mix(in srgb,currentColor 4%,transparent)); border:1px solid var(--line); gap:2px; }
+        .breakdown-tabs button { display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:5px;
+            border:1px solid transparent; background:transparent; color:var(--palette-fg-subtle,inherit); font-size:var(--oneai-size-caption); }
+        .breakdown-tabs button:hover { color:var(--palette-fg,inherit); }
+        .breakdown-tabs button[aria-pressed="true"] { background:var(--palette-selected,color-mix(in srgb,var(--accent) 18%,transparent));
+            border-color:color-mix(in srgb,var(--accent) 42%,transparent); color:var(--palette-fg,inherit); font-weight:600; }
+        .breakdown-count { font-family:var(--oneai-mono-font,Consolas,monospace); font-size:var(--oneai-size-small); opacity:.82; }
+        .sess-row-main { display:flex; align-items:center; gap:7px; min-width:0; }
+        .sess-row-main img { flex:none; }
+        .sess-row-text { display:flex; flex-direction:column; gap:2px; min-width:0; max-width:340px; }
+        .sess-row-title { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .sess-row-sub { font-size:var(--oneai-size-small); color:var(--palette-fg-subtle,inherit);
+            overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--oneai-mono-font,Consolas,monospace); }
         .share-bar { height:3px; width:110px; border-radius:99px; background:color-mix(in srgb,currentColor 11%,transparent);
             overflow:hidden; margin-top:3px; }
         .share-fill { height:100%; border-radius:99px; }
@@ -299,6 +320,9 @@ interface FloatingTooltip {
         .tip-rows { display:grid; grid-template-columns:auto 1fr; gap:3px 14px; color:var(--palette-fg-subtle,inherit); }
         .tip-val { text-align:end; color:var(--palette-fg-muted,inherit); }
 
+        @container (max-width:54em) {
+            .kpi-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+        }
         @container (max-width:44em) {
             .usage-filter-bar { grid-template-columns:1fr; }
             .cascade-arrow { display:none; }
@@ -441,6 +465,7 @@ interface FloatingTooltip {
                         [class.selected]="item.key === sessionKey" (click)="selectSession(item.key)">
                         <img *ngIf="item.cliIcon" width="15" height="15" [src]="item.cliIcon" alt="">
                         <span class="cselect-opt-label">{{ item.title }}</span>
+                        <span *ngIf="sessionCostLabels.get(item.key) as cost" class="cselect-opt-cost">{{ cost }}</span>
                         <span class="cselect-opt-meta">{{ item.cliName }}</span>
                         <span class="cselect-opt-check">{{ item.key === sessionKey ? '✓' : '' }}</span>
                     </button>
@@ -477,12 +502,17 @@ interface FloatingTooltip {
                     </div>
                 </div>
 
-                <!-- 4 张核心 KPI 卡片 -->
+                <!-- 5 张核心 KPI 卡片 -->
                 <div class="kpi-grid">
                     <div class="kpi-card primary">
                         <div class="kpi-head"><span>{{ i18n.text('总 Tokens', 'Total Tokens') }}</span><span>{{ periodLabel }}</span></div>
                         <div class="kpi-value">{{ compact.format(data.totals.tokens) }}</div>
                         <div class="kpi-sub">{{ data.totals.tokens | number }} Tokens</div>
+                    </div>
+                    <div class="kpi-card cost">
+                        <div class="kpi-head"><span>{{ i18n.text('API 等值估算', 'Est. API Value') }}</span><span>USD</span></div>
+                        <div class="kpi-value">{{ formatUsd(data.totals.costUsd, data.hasPricedCost) }}</div>
+                        <div class="kpi-sub" [title]="costCoverageSubtitle(data)">{{ costCoverageSubtitle(data) }}</div>
                     </div>
                     <div class="kpi-card">
                         <div class="kpi-head"><span>{{ i18n.text('缓存读取占比', 'Cache Hit Rate') }}</span></div>
@@ -539,12 +569,26 @@ interface FloatingTooltip {
                     </ng-template>
                 </section>
 
-                <!-- 模型用量明细卡片 -->
-                <section class="panel-card" [attr.aria-label]="i18n.text('模型用量明细', 'Model Usage Breakdown')">
+                <!-- 模型 / 会话用量明细卡片 -->
+                <section class="panel-card" [attr.aria-label]="i18n.text('用量明细', 'Usage Breakdown')">
                     <div class="card-head">
                         <div class="card-head-left">
-                            <h3 class="card-title">{{ i18n.text('模型用量明细', 'Model Usage Breakdown') }}</h3>
-                            <div *ngIf="data.models.length" class="model-summary-pills">
+                            <ng-container *ngIf="!sessionKey && data.sessions.length > 0; else modelOnlyTitle">
+                                <div class="breakdown-tabs" role="group" [attr.aria-label]="i18n.text('明细维度切换', 'Breakdown view')">
+                                    <button type="button" [attr.aria-pressed]="breakdownTab === 'models'" (click)="setBreakdownTab('models')">
+                                        <span>{{ i18n.text('按模型', 'By Model') }}</span>
+                                        <span class="breakdown-count">{{ data.models.length }}</span>
+                                    </button>
+                                    <button type="button" [attr.aria-pressed]="breakdownTab === 'sessions'" (click)="setBreakdownTab('sessions')">
+                                        <span>{{ i18n.text('按会话', 'By Session') }}</span>
+                                        <span class="breakdown-count">{{ data.sessions.length }}</span>
+                                    </button>
+                                </div>
+                            </ng-container>
+                            <ng-template #modelOnlyTitle>
+                                <h3 class="card-title">{{ i18n.text('模型用量明细', 'Model Usage Breakdown') }}</h3>
+                            </ng-template>
+                            <div *ngIf="(breakdownTab === 'models' || sessionKey) && data.models.length" class="model-summary-pills">
                                 <span class="filter-badge neutral">{{ i18n.text('共 ' + data.models.length + ' 个模型', data.models.length + ' models') }}</span>
                                 <span *ngFor="let item of data.models; trackBy: byModel" class="model-brief-chip" [class.active]="model === item.model"
                                     (click)="toggleModel(item.model)"
@@ -557,7 +601,9 @@ interface FloatingTooltip {
                             </div>
                         </div>
                         <div style="display:flex;align-items:center;gap:8px">
-                            <span class="card-sub">{{ i18n.text('悬停统计条或模型查看拆分 · 点击可筛选', 'Hover bar or model for details · Click to filter') }}</span>
+                            <span class="card-sub">{{ breakdownTab === 'sessions' && !sessionKey
+                                ? i18n.text('按 API 估算排序 · 点击查看单会话', 'Sorted by est. API value · Click to inspect')
+                                : i18n.text('悬停统计条或模型查看拆分 · 点击可筛选', 'Hover bar or model for details · Click to filter') }}</span>
                             <button *ngIf="model" type="button" class="ui-btn small primary" (click)="selectModel('')">
                                 {{ i18n.text('清除筛选', 'Clear') }} ({{ model }}) ×
                             </button>
@@ -565,60 +611,96 @@ interface FloatingTooltip {
                     </div>
 
                     <ng-container *ngIf="data.models.length && data.totals.tokens > 0; else emptyModels">
-                        <div class="stacked-bar">
-                            <div class="stacked-seg seg-input" [style.width.%]="(data.totals.input / data.totals.tokens) * 100"
-                                (mouseenter)="showSegmentTip($event, 'input', i18n.text('输入 (Input Tokens)', 'Input Tokens'), 'var(--accent)', data.totals.input, data.totals.tokens, data.models)"
-                                (mouseleave)="hideTip()"></div>
-                            <div class="stacked-seg seg-cached" [style.width.%]="(data.totals.cached / data.totals.tokens) * 100"
-                                (mouseenter)="showSegmentTip($event, 'cached', i18n.text('缓存读取 (Cached Read)', 'Cached Read'), 'var(--palette-success,#74b484)', data.totals.cached, data.totals.tokens, data.models)"
-                                (mouseleave)="hideTip()"></div>
-                            <div class="stacked-seg seg-output" [style.width.%]="(data.totals.output / data.totals.tokens) * 100"
-                                (mouseenter)="showSegmentTip($event, 'output', i18n.text('输出 (Output Tokens)', 'Output Tokens'), 'var(--palette-violet,#a78bfa)', data.totals.output, data.totals.tokens, data.models)"
-                                (mouseleave)="hideTip()"></div>
-                        </div>
-                        <div class="comp-legend">
-                            <span class="comp-item"
-                                (mouseenter)="showSegmentTip($event, 'input', i18n.text('输入 (Input Tokens)', 'Input Tokens'), 'var(--accent)', data.totals.input, data.totals.tokens, data.models)"
-                                (mouseleave)="hideTip()">
-                                <span class="comp-dot seg-input"></span>{{ i18n.text('输入', 'Input') }} <strong>{{ compact.format(data.totals.input) }}</strong>
-                                <span class="quiet">({{ (data.totals.input / data.totals.tokens) * 100 | number:'1.1-1' }}%)</span>
-                            </span>
-                            <span class="comp-item"
-                                (mouseenter)="showSegmentTip($event, 'cached', i18n.text('缓存读取 (Cached Read)', 'Cached Read'), 'var(--palette-success,#74b484)', data.totals.cached, data.totals.tokens, data.models)"
-                                (mouseleave)="hideTip()">
-                                <span class="comp-dot seg-cached"></span>{{ i18n.text('缓存读取', 'Cached') }} <strong>{{ compact.format(data.totals.cached) }}</strong>
-                                <span class="quiet">({{ (data.totals.cached / data.totals.tokens) * 100 | number:'1.1-1' }}%)</span>
-                            </span>
-                            <span class="comp-item"
-                                (mouseenter)="showSegmentTip($event, 'output', i18n.text('输出 (Output Tokens)', 'Output Tokens'), 'var(--palette-violet,#a78bfa)', data.totals.output, data.totals.tokens, data.models)"
-                                (mouseleave)="hideTip()">
-                                <span class="comp-dot seg-output"></span>{{ i18n.text('输出', 'Output') }} <strong>{{ compact.format(data.totals.output) }}</strong>
-                                <span class="quiet">({{ (data.totals.output / data.totals.tokens) * 100 | number:'1.1-1' }}%)</span>
-                            </span>
-                        </div>
+                        <ng-container *ngIf="breakdownTab === 'sessions' && !sessionKey; else modelBreakdownBody">
+                            <div class="table-wrap">
+                                <table [attr.aria-label]="i18n.text('会话用量明细', 'Session usage breakdown')">
+                                    <thead>
+                                        <tr>
+                                            <th>{{ i18n.text('会话', 'Session') }}</th>
+                                            <th>{{ i18n.text('总 Tokens / 占比', 'Total Tokens / Share') }}</th>
+                                            <th>{{ i18n.text('API 估算', 'Est. API') }}</th>
+                                            <th>{{ i18n.text('缓存占比', 'Cache Rate') }}</th>
+                                            <th>{{ i18n.text('最近活跃', 'Last Active') }}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr *ngFor="let row of data.sessions; trackBy: byId" (click)="selectSession(row.id)">
+                                            <td>
+                                                <div class="sess-row-main">
+                                                    <img *ngIf="sessionRowIcon(row) as icon" width="15" height="15" [src]="icon" alt="">
+                                                    <div class="sess-row-text">
+                                                        <span class="sess-row-title" [title]="sessionRowTitle(row)">{{ sessionRowTitle(row) }}</span>
+                                                        <span class="sess-row-sub" [title]="sessionRowMeta(row)">{{ sessionRowMeta(row) }}</span>
+                                                    </div>
+                                                </div>
+                                                <div class="share-bar"><div class="share-fill" [style.width.%]="row.share" style="background:var(--palette-warning,#c9a265)"></div></div>
+                                            </td>
+                                            <td style="font-weight:600">{{ compact.format(row.tokens) }} <span class="quiet" style="font-weight:400">{{ row.share | number:'1.1-1' }}%</span></td>
+                                            <td class="cost-cell" [class.unpriced]="!row.priced">{{ formatUsd(row.costUsd, row.priced) }}</td>
+                                            <td>{{ sessionCacheRate(row) | number:'1.1-1' }}%</td>
+                                            <td class="quiet">{{ formatSessionDate(row.latestAt) }}</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </ng-container>
+                        <ng-template #modelBreakdownBody>
+                            <div class="stacked-bar">
+                                <div class="stacked-seg seg-input" [style.width.%]="(data.totals.input / data.totals.tokens) * 100"
+                                    (mouseenter)="showSegmentTip($event, 'input', i18n.text('输入 (Input Tokens)', 'Input Tokens'), 'var(--accent)', data.totals.input, data.totals.tokens, data.models)"
+                                    (mouseleave)="hideTip()"></div>
+                                <div class="stacked-seg seg-cached" [style.width.%]="(data.totals.cached / data.totals.tokens) * 100"
+                                    (mouseenter)="showSegmentTip($event, 'cached', i18n.text('缓存读取 (Cached Read)', 'Cached Read'), 'var(--palette-success,#74b484)', data.totals.cached, data.totals.tokens, data.models)"
+                                    (mouseleave)="hideTip()"></div>
+                                <div class="stacked-seg seg-output" [style.width.%]="(data.totals.output / data.totals.tokens) * 100"
+                                    (mouseenter)="showSegmentTip($event, 'output', i18n.text('输出 (Output Tokens)', 'Output Tokens'), 'var(--palette-violet,#a78bfa)', data.totals.output, data.totals.tokens, data.models)"
+                                    (mouseleave)="hideTip()"></div>
+                            </div>
+                            <div class="comp-legend">
+                                <span class="comp-item"
+                                    (mouseenter)="showSegmentTip($event, 'input', i18n.text('输入 (Input Tokens)', 'Input Tokens'), 'var(--accent)', data.totals.input, data.totals.tokens, data.models)"
+                                    (mouseleave)="hideTip()">
+                                    <span class="comp-dot seg-input"></span>{{ i18n.text('输入', 'Input') }} <strong>{{ compact.format(data.totals.input) }}</strong>
+                                    <span class="quiet">({{ (data.totals.input / data.totals.tokens) * 100 | number:'1.1-1' }}%)</span>
+                                </span>
+                                <span class="comp-item"
+                                    (mouseenter)="showSegmentTip($event, 'cached', i18n.text('缓存读取 (Cached Read)', 'Cached Read'), 'var(--palette-success,#74b484)', data.totals.cached, data.totals.tokens, data.models)"
+                                    (mouseleave)="hideTip()">
+                                    <span class="comp-dot seg-cached"></span>{{ i18n.text('缓存读取', 'Cached') }} <strong>{{ compact.format(data.totals.cached) }}</strong>
+                                    <span class="quiet">({{ (data.totals.cached / data.totals.tokens) * 100 | number:'1.1-1' }}%)</span>
+                                </span>
+                                <span class="comp-item"
+                                    (mouseenter)="showSegmentTip($event, 'output', i18n.text('输出 (Output Tokens)', 'Output Tokens'), 'var(--palette-violet,#a78bfa)', data.totals.output, data.totals.tokens, data.models)"
+                                    (mouseleave)="hideTip()">
+                                    <span class="comp-dot seg-output"></span>{{ i18n.text('输出', 'Output') }} <strong>{{ compact.format(data.totals.output) }}</strong>
+                                    <span class="quiet">({{ (data.totals.output / data.totals.tokens) * 100 | number:'1.1-1' }}%)</span>
+                                </span>
+                            </div>
 
-                        <div class="table-wrap">
-                            <table [attr.aria-label]="i18n.text('模型用量明细', 'Model usage breakdown')">
-                                <thead><tr><th>{{ i18n.text('模型', 'Model') }}</th><th>{{ i18n.text('总 Tokens / 占比', 'Total Tokens / Share') }}</th><th>{{ i18n.text('输入', 'Input') }}</th><th>{{ i18n.text('缓存读取', 'Cached') }}</th><th>{{ i18n.text('输出', 'Output') }}</th></tr></thead>
-                                <tbody>
-                                    <tr *ngFor="let row of data.models; trackBy: byModel" [class.active-row]="model === row.model"
-                                        (click)="toggleModel(row.model)"
-                                        (mouseenter)="showModelTip($event, row, data.totals.tokens)" (mouseleave)="hideTip()">
-                                        <td>
-                                            <div style="display:flex;align-items:center;gap:6px">
-                                                <span class="model-dot" [style.background]="row.color"></span>
-                                                <span class="model-name">{{ row.model }}</span>
-                                            </div>
-                                            <div class="share-bar"><div class="share-fill" [style.width.%]="row.share" [style.background]="row.color"></div></div>
-                                        </td>
-                                        <td style="font-weight:600">{{ row.tokens | number }} <span class="quiet" style="font-weight:400">{{ row.share | number:'1.1-1' }}%</span></td>
-                                        <td>{{ row.input | number }}</td>
-                                        <td>{{ row.cached | number }}</td>
-                                        <td>{{ row.output | number }}</td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </div>
+                            <div class="table-wrap">
+                                <table [attr.aria-label]="i18n.text('模型用量明细', 'Model usage breakdown')">
+                                    <thead><tr><th>{{ i18n.text('模型', 'Model') }}</th><th>{{ i18n.text('总 Tokens / 占比', 'Total Tokens / Share') }}</th><th>{{ i18n.text('API 估算', 'Est. API') }}</th><th>{{ i18n.text('输入', 'Input') }}</th><th>{{ i18n.text('缓存读取', 'Cached') }}</th><th>{{ i18n.text('输出', 'Output') }}</th></tr></thead>
+                                    <tbody>
+                                        <tr *ngFor="let row of data.models; trackBy: byModel" [class.active-row]="model === row.model"
+                                            (click)="toggleModel(row.model)"
+                                            (mouseenter)="showModelTip($event, row, data.totals.tokens)" (mouseleave)="hideTip()">
+                                            <td>
+                                                <div style="display:flex;align-items:center;gap:6px">
+                                                    <span class="model-dot" [style.background]="row.color"></span>
+                                                    <span class="model-name">{{ row.model }}</span>
+                                                </div>
+                                                <div class="share-bar"><div class="share-fill" [style.width.%]="row.share" [style.background]="row.color"></div></div>
+                                            </td>
+                                            <td style="font-weight:600">{{ row.tokens | number }} <span class="quiet" style="font-weight:400">{{ row.share | number:'1.1-1' }}%</span></td>
+                                            <td class="cost-cell" [class.unpriced]="!row.priced">{{ formatUsd(row.costUsd, row.priced) }}</td>
+                                            <td>{{ row.input | number }}</td>
+                                            <td>{{ row.cached | number }}</td>
+                                            <td>{{ row.output | number }}</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </ng-template>
                     </ng-container>
                     <ng-template #emptyModels>
                         <p class="quiet" style="text-align:center;margin:14px 0">{{ i18n.text('当前筛选范围在「' + periodLabel + '」内暂无可读取的 Token 记录。', 'No token records found for "' + periodLabel + '" in the current filter.') }}</p>
@@ -629,8 +711,8 @@ interface FloatingTooltip {
             <footer class="panel-footer">
                 <div class="disclaimer">
                     <i class="fas fa-info-circle" aria-hidden="true"></i>
-                    <span *ngIf="!i18n.isEn">以上统计数据基于本地 CLI 会话日志解析估算，<strong>仅供参考</strong>，实际消耗与计费请以各服务商官方为准。</span>
-                    <span *ngIf="i18n.isEn">Usage numbers are estimated from local CLI logs for <strong>reference only</strong>. Refer to your provider for exact billing.</span>
+                    <span *ngIf="!i18n.isEn">以上统计与 API 等值估算基于本地 CLI 日志与公开 API 单价计算，<strong>仅供参考（非订阅账单）</strong>，请以各服务商官方为准。</span>
+                    <span *ngIf="i18n.isEn">Usage &amp; API-equivalent estimates use local CLI logs and public API list prices for <strong>reference only (not subscription billing)</strong>.</span>
                 </div>
                 <span>{{ footerCoverageText }}</span>
             </footer>
@@ -667,12 +749,16 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
     filteredPrompts: (SessionPrompt & { order: number; preview: string; open: boolean; expandable: boolean; timeLabel: string; fullTimeLabel: string })[] = [];
     historyQuery = '';
     sessionOptions: SessionOption[] = [];
+    private sessionOptionMap = new Map<string, SessionOption>();
+    sessionCostLabels = new Map<string, string>();
     private usageCache = new Map<string, SessionUsageRows>();
     rows: SessionUsageRows[] = [];
     models: string[] = [];
     model = '';
     period: UsagePeriod = 'year';
+    breakdownTab: 'models' | 'sessions' = 'models';
     report?: ReturnType<typeof summarizeUsage>;
+    readonly formatUsd = formatUsd;
     limited = false;
     projectId = '';
     sessionKey = '';
@@ -883,12 +969,14 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
         this.sessionKey = '';
         this.model = '';
         this.period = 'year';
+        this.breakdownTab = 'models';
         this.historyQuery = '';
         this.filteredPrompts = [];
         this.openMenu = '';
         this.tooltip = undefined;
         this.cachedBackfillAt = 0;
         this.usageCache.clear();
+        this.sessionCostLabels.clear();
         void this.load(true);
     }
 
@@ -1030,7 +1118,9 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
         this.projectId = projectId;
         this.sessionKey = '';
         this.model = '';
+        this.breakdownTab = 'models';
         this.usageCache.clear();
+        this.sessionCostLabels.clear();
         this.emitScope();
         void this.load(false);
     }
@@ -1040,8 +1130,59 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
         if (this.sessionKey === sessionKey) return;
         this.sessionKey = sessionKey;
         this.model = '';
+        if (sessionKey) this.breakdownTab = 'models';
         this.emitScope();
         void this.applySessionScope(++this.loadId);
+    }
+
+    setBreakdownTab(tab: 'models' | 'sessions'): void {
+        this.breakdownTab = tab;
+        this.tooltip = undefined;
+    }
+
+    costCoverageSubtitle(data: NonNullable<SessionPanelComponent['report']>): string {
+        if (!data.hasPricedCost) {
+            return this.i18n.text('暂无公开 API 单价', 'No public API pricing');
+        }
+        if (data.pricedModelsCount < data.totalModelsCount) {
+            return this.i18n.text(
+                `已估算 ${data.pricedModelsCount}/${data.totalModelsCount} 个模型 · 非订阅账单`,
+                `${data.pricedModelsCount}/${data.totalModelsCount} models priced · Not billing`,
+            );
+        }
+        return this.i18n.text('已知金额小计 · 非订阅账单', 'Est. API subtotal · Not billing');
+    }
+
+    sessionRowIcon(row: SessionUsageSummaryRow): string {
+        return this.sessionOptionMap.get(row.id)?.cliIcon ?? '';
+    }
+
+    sessionRowTitle(row: SessionUsageSummaryRow): string {
+        return this.sessionOptionMap.get(row.id)?.title ?? this.i18n.text('未命名会话', 'Untitled session');
+    }
+
+    sessionRowMeta(row: SessionUsageSummaryRow): string {
+        const cli = this.sessionOptionMap.get(row.id)?.cliName;
+        const modelsText = row.models.length <= 2
+            ? row.models.join(', ')
+            : `${row.models.slice(0, 2).join(', ')} +${row.models.length - 2}`;
+        return [cli, modelsText].filter(Boolean).join(' · ');
+    }
+
+    sessionCacheRate(row: SessionUsageSummaryRow): number {
+        const prompt = row.input + row.cached;
+        return prompt > 0 ? (row.cached / prompt) * 100 : 0;
+    }
+
+    formatSessionDate(at: number): string {
+        if (!at) return '—';
+        const d = new Date(at);
+        const now = new Date();
+        const pad = (n: number) => String(n).padStart(2, '0');
+        const datePart = d.getFullYear() === now.getFullYear()
+            ? `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+            : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+        return `${datePart} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
     }
 
     selectModel(model: string): void {
@@ -1063,21 +1204,26 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
 
     reloadUsage(): void {
         this.usageCache.clear();
+        this.sessionCostLabels.clear();
         this.workspace.clearHistoryCache(this.currentProject?.distro);
         void this.load(false, true);
     }
 
     showDayTip(event: MouseEvent, day: DailyUsageCell | DailySeriesBar): void {
         const pos = this.tipPosition(event);
+        const rows = [
+            { label: this.i18n.text('输入', 'Input'), value: this.exact.format(day.input) },
+            { label: this.i18n.text('缓存读取', 'Cached'), value: this.exact.format(day.cached) },
+            { label: this.i18n.text('输出', 'Output'), value: this.exact.format(day.output) },
+        ];
+        if (day.pricedTokens > 0) {
+            rows.unshift({ label: this.i18n.text('API 估算', 'Est. API'), value: formatUsd(day.costUsd, true) });
+        }
         this.tooltip = {
             ...pos,
             title: day.date,
             headline: `${this.exact.format(day.tokens)} Tokens`,
-            rows: [
-                { label: this.i18n.text('输入', 'Input'), value: this.exact.format(day.input) },
-                { label: this.i18n.text('缓存读取', 'Cached'), value: this.exact.format(day.cached) },
-                { label: this.i18n.text('输出', 'Output'), value: this.exact.format(day.output) },
-            ],
+            rows,
         };
     }
 
@@ -1115,6 +1261,20 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
         const pos = this.tipPosition(event);
         const share = grandTotal > 0 ? ((row.tokens / grandTotal) * 100).toFixed(1) : '0.0';
         const pct = (part: number) => row.tokens > 0 ? ((part / row.tokens) * 100).toFixed(1) : '0.0';
+        const rows = [
+            { label: this.i18n.text('API 估算', 'Est. API'), value: formatUsd(row.costUsd, row.priced) },
+            { label: this.i18n.text('输入', 'Input'), value: `${this.exact.format(row.input)} (${pct(row.input)}%)` },
+            { label: this.i18n.text('缓存读取', 'Cached'), value: `${this.exact.format(row.cached)} (${pct(row.cached)}%)` },
+            { label: this.i18n.text('输出', 'Output'), value: `${this.exact.format(row.output)} (${pct(row.output)}%)` },
+        ];
+        if (row.pricing) {
+            rows.push({
+                label: this.i18n.text('参考单价 /1M', 'Ref. /1M'),
+                value: this.i18n.isEn
+                    ? `In $${row.pricing.input} · Cache $${row.pricing.cached} · Out $${row.pricing.output}`
+                    : `入 $${row.pricing.input} · 缓 $${row.pricing.cached} · 出 $${row.pricing.output}`,
+            });
+        }
         this.tooltip = {
             ...pos,
             title: row.model,
@@ -1122,11 +1282,7 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
             color: row.color,
             headline: `${this.exact.format(row.tokens)} Tokens`,
             headlineSub: this.i18n.text(`（占总用量 ${share}%）`, `(${share}% of total)`),
-            rows: [
-                { label: this.i18n.text('输入', 'Input'), value: `${this.exact.format(row.input)} (${pct(row.input)}%)` },
-                { label: this.i18n.text('缓存读取', 'Cached'), value: `${this.exact.format(row.cached)} (${pct(row.cached)}%)` },
-                { label: this.i18n.text('输出', 'Output'), value: `${this.exact.format(row.output)} (${pct(row.output)}%)` },
-            ],
+            rows,
         };
     }
 
@@ -1160,7 +1316,20 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
     }
 
     private updateReport(): void {
-        this.report = summarizeUsage(this.rows, this.model, this.period, new Date(), this.i18n.lang);
+        const next = summarizeUsage(this.rows, this.model, this.period, new Date(), this.i18n.lang);
+        this.report = next;
+        if (!this.sessionKey) {
+            const labels = new Map<string, string>();
+            for (const row of next.sessions) {
+                if (row.priced) labels.set(row.id, formatUsd(row.costUsd, true));
+            }
+            this.sessionCostLabels = labels;
+        } else {
+            const single = next.sessions[0];
+            if (single?.priced) {
+                this.sessionCostLabels.set(single.id, formatUsd(single.costUsd, true));
+            }
+        }
     }
 
     async load(initializeScope = false, forceRefresh = false): Promise<void> {
@@ -1261,6 +1430,7 @@ export class SessionPanelComponent implements OnChanges, OnInit, OnDestroy {
                 if (!options.some(item => item.key === currentOpt.key)) options.unshift(currentOpt);
             }
             this.sessionOptions = options;
+            this.sessionOptionMap = new Map(options.map(item => [item.key, item]));
             if (this.sessionKey && !this.sessionOptions.some(item => item.key === this.sessionKey)) {
                 this.sessionKey = '';
             }
