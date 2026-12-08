@@ -293,11 +293,18 @@ export function terminalCommand(project: Project): Command {
     return project.distro ? { executable: 'bash', args: ['-l'] } : { executable: powershell, args: ['-NoLogo'] };
 }
 
-export function profileFor(id: string, title: string, project: Project, command: Command, color?: string): LocalProfile {
+export function profileFor(
+    id: string,
+    title: string,
+    project: Project,
+    command: Command,
+    color?: string,
+    behaviorOnSessionEnd: LocalProfile['behaviorOnSessionEnd'] = 'close',
+): LocalProfile {
     return {
         id: profilePrefix + id, type: 'local', name: title,
         icon: cliIcon(command.executable), color,
-        disableDynamicTitle: true, behaviorOnSessionEnd: 'close', options: commandFor(project, command),
+        disableDynamicTitle: true, behaviorOnSessionEnd, options: commandFor(project, command),
     };
 }
 

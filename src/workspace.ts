@@ -166,6 +166,31 @@ export function isCliSessionSwitchCommand(inputLine: string): boolean {
     return /^\/(?:new|clear|resume|switch|conversation)(?:\s|$)/i.test(trimmed);
 }
 
+export function isCliExitCommand(inputLine: string): boolean {
+    const trimmed = inputLine.trim();
+    return /^(?:\/(?:exit|quit|bye)|exit|quit)\s*$/i.test(trimmed);
+}
+
+/** Detect xterm/terminal automatic protocol replies so they are not counted as real user input. */
+export function isTerminalProtocolReply(data: string): boolean {
+    if (!data) return true;
+    const stripped = data
+        .replace(/\x1b\[[IO]/g, '')
+        .replace(/\x1b\[[?>][\d;]*c/g, '')
+        .replace(/\x1b\[\d+;\d+R/g, '')
+        .replace(/\x1b\[\?\d+u/g, '')
+        .replace(/\x1b\[\??\d+;\d+\$y/g, '')
+        .replace(/\x1b\]1[012];[^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+        .replace(/\x1bP>[^\x1b]*\x1b\\/g, '');
+    return stripped.length === 0;
+}
+
+function isUserExitKeystroke(text: string): boolean {
+    return text === '\x03'
+        || text === '\x04'
+        || /^\x1b\[(?:99|100);5(?:[:;][0-9:]*)?u$/.test(text);
+}
+
 export function screenHasSelectedReauthCommand(screen?: TerminalScreen): boolean {
     if (!screen?.buffer?.active) return false;
     const buffer = screen.buffer.active;
@@ -368,12 +393,48 @@ export function codexScreenIsIdle(screen?: TerminalScreen): boolean {
 }
 
 const terminalErrorLine = /^(?:[│┃▌⎿✖✗×!●•]\s*)*(?:Error|API\s*Error|APIError|Provider\s*Error|ProviderError|Retry\s*Error|RetryError|Authentication\s*Error|Permission\s*Error|Rate\s*limit\s*exceeded|Quota\s*exceeded|Request\s*failed|Retry\s*failed|Stream\s*disconnected|Exceeded\s*retry\s*limit|Fatal\s*error|Unhandled\s*error)\b[:：]?/i;
+const terminalFatalExitLine = /^(?:thread\s+'[^']*'\s+)?panicked\s+at\b|^(?:TypeError|SyntaxError|ReferenceError|RangeError|EvalError|URIError|AggregateError|RuntimeError|ModuleNotFoundError|ImportError|OSError|ConnectionError|TimeoutError)\s*:|\b(?:account|config|thread|session|auth)\/[a-zA-Z0-9_/-]+\s+failed:|\b(?:command not found|not recognized as the name of a cmdlet|Permission denied|Segmentation fault|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EACCES|EPERM|ENOENT)\b/i;
 
 function isErrorOutputLine(text: string): boolean {
     if (!text || isAbortMessage(text)) return false;
     return terminalErrorLine.test(text)
         || /"status"\s*:\s*"(?:UNAVAILABLE|RESOURCE_EXHAUSTED|INTERNAL|PERMISSION_DENIED|UNAUTHENTICATED)"/i.test(text)
         || /"code"\s*:\s*(?:4\d\d|5\d\d)\b.*"status"\s*:/i.test(text);
+}
+
+/** Extract a concise fatal error message from trailing terminal output or screen buffer on unexpected exit. */
+export function extractTerminalExitError(rawOutput: string, screen?: TerminalScreen): string | undefined {
+    const segmented = rawOutput
+        .replace(/\x1b\[\d*(?:;\d*)*[HfJ]/g, '\n')
+        .replace(/\x1b\[\?(?:1049|2004|1004|2026)[lh]/g, '\n')
+        .replace(/\x1b\[<\d*u/g, '\n')
+        .replace(/\r/g, '\n');
+    const plain = stripTerminalEscapes(segmented);
+    const provider = plain.match(/account\/gatewayOAuth\/read failed:[\s\S]*?model provider\s+["“]([\w.-]+)["”][\s\S]*?no longer configured/i)?.[1];
+    if (provider) {
+        return `当前账号缺少模型提供方 ${provider}。请用原配置恢复，或在会话历史中只读查看。`;
+    }
+    const candidates: string[] = [];
+    const outputLines = plain.split('\n').map(line => line.trim()).filter(Boolean);
+    for (let i = outputLines.length - 1; i >= Math.max(0, outputLines.length - 16); i--) {
+        candidates.push(outputLines[i]);
+    }
+    if (screen?.buffer?.active) {
+        const buffer = screen.buffer.active;
+        const bottom = buffer.type === 'alternate' ? screen.rows - 1 : Math.min(screen.rows - 1, buffer.cursorY + 12);
+        for (let offset = 0; offset < Math.min(16, bottom + 1); offset++) {
+            const line = buffer.getLine(buffer.baseY + bottom - offset)?.translateToString(true).trim() ?? '';
+            if (line) candidates.push(line);
+        }
+    }
+    for (const line of candidates) {
+        if (isAbortMessage(line)) return undefined;
+        if (isErrorOutputLine(line) || terminalFatalExitLine.test(line)) {
+            const cleaned = line.replace(/\s+/g, ' ').trim();
+            return cleaned.length > 180 ? `${cleaned.slice(0, 179)}…` : cleaned;
+        }
+    }
+    return undefined;
 }
 
 function hasTrailingError(lines: readonly string[], limit = 6): boolean {
@@ -2344,7 +2405,11 @@ export class WorkspaceService implements OnDestroy {
         const parent = this.projectFor(task);
         if (!parent) return;
         const project = task.directory ? { ...parent, directory: task.directory } : parent;
+        const previousPane = this.bindings.get(task.id)?.pane;
         this.release(task);
+        if (previousPane && !previousPane.session?.open) {
+            try { previousPane.destroy?.(); } catch { /* Ignore already-destroyed tab panes. */ }
+        }
         const isBrandNewSession = !task.cliSession && !task.codex?.sessionId && !task.args.length;
         let newSessionExcluded: Set<string> | undefined;
         if (isBrandNewSession) {
@@ -2395,6 +2460,7 @@ export class WorkspaceService implements OnDestroy {
             }
             const pane = await this.profiles.openNewTabForProfile(profileFor(
                 task.id, `${task.name} · ${project.name}`, project, command, statusColors.starting,
+                isTrackedAiTask(task) ? 'keep' : 'close',
             ));
             if (!pane) throw new Error(this.i18n.text('Tabby 未能创建本地终端。', 'Tabby failed to create a local terminal.'));
             const now = Date.now();
@@ -3352,8 +3418,10 @@ export class WorkspaceService implements OnDestroy {
             };
             events.add(() => { pane.paste = origPaste; });
         }
-        if (pane.profile && pane.profile.behaviorOnSessionEnd !== 'close') {
-            try { pane.profile.behaviorOnSessionEnd = 'close'; } catch { /* Ignore readonly profile proxy. */ }
+        const trackedAi = isTrackedAiTask(task);
+        const defaultSessionEndBehavior: 'keep' | 'close' = trackedAi ? 'keep' : 'close';
+        if (pane.profile && pane.profile.behaviorOnSessionEnd !== defaultSessionEndBehavior) {
+            try { pane.profile.behaviorOnSessionEnd = defaultSessionEndBehavior; } catch { /* Ignore readonly profile proxy. */ }
         }
         pane.icon = cliTabIcon(task.executable, false);
         if (restored) this.pendingInitialScroll.add(task.id);
@@ -3361,6 +3429,10 @@ export class WorkspaceService implements OnDestroy {
         task.dormant = deferOpenUntilFrontendReady ? true : undefined;
         this.setTaskStatus(task, pane.session?.open ? 'running' : 'starting');
         let sessionEvents: Subscription | undefined;
+        let hasRealUserInput = false;
+        let userExitRequestedAt = 0;
+        let recentOutput = '';
+        let keptOnExitError = false;
         const enterSelfUpdate = () => {
             let state = this.updatingTasks.get(task.id);
             if (!state) {
@@ -3376,7 +3448,7 @@ export class WorkspaceService implements OnDestroy {
             }
         };
         const shouldDiscardEmpty = () =>
-            !task.error && !this.updatingTasks.has(task.id) && isTrackedAiTask(task) && !this.hasPersistedSession(task);
+            !task.error && !this.updatingTasks.has(task.id) && trackedAi && !this.hasPersistedSession(task);
         const stopped = () => {
             if (this.restartingTasks.has(task.id) || this.updatingTasks.get(task.id)?.restarting) return;
             if (shouldDiscardEmpty()) {
@@ -3408,13 +3480,25 @@ export class WorkspaceService implements OnDestroy {
                     if (events.closed || this.bindings.get(task.id)?.pane !== pane) return;
                     this.updatingTasks.delete(task.id);
                     this.turnArmed.delete(task.id);
-                    if (pane.profile && pane.profile.behaviorOnSessionEnd !== 'close') {
-                        try { pane.profile.behaviorOnSessionEnd = 'close'; } catch { /* Ignore readonly profile proxy. */ }
+                    if (pane.profile && pane.profile.behaviorOnSessionEnd !== defaultSessionEndBehavior) {
+                        try { pane.profile.behaviorOnSessionEnd = defaultSessionEndBehavior; } catch { /* Ignore readonly profile proxy. */ }
                     }
                     void this.restartUpdatedSessionInPlace(task, pane, events);
                 }, 80);
                 events.add(() => clearTimeout(restartTimer));
                 return;
+            }
+            if (trackedAi) {
+                const recentUserExit = userExitRequestedAt > 0 && Date.now() - userExitRequestedAt < 15_000;
+                const exitError = recentUserExit ? undefined : (task.error || extractTerminalExitError(recentOutput, pane.frontend?.xterm));
+                if (exitError || (!recentUserExit && !hasRealUserInput)) {
+                    keptOnExitError = true;
+                    this.zone.run(() => {
+                        task.error = exitError ?? this.i18n.text('会话启动异常退出，请查看终端输出。', 'Session exited unexpectedly during startup. Check terminal output.');
+                        this.setTaskStatus(task, 'failed');
+                    });
+                    return;
+                }
             }
             stopped();
             if (pane.profile?.behaviorOnSessionEnd !== 'close') {
@@ -3424,7 +3508,13 @@ export class WorkspaceService implements OnDestroy {
         const watchSession = () => {
             sessionEvents?.unsubscribe();
             sessionEvents = new Subscription();
-            if (pane.session?.open) this.zone.run(() => this.reviveTimeoutFailedTask(task));
+            if (pane.session?.open) {
+                hasRealUserInput = false;
+                userExitRequestedAt = 0;
+                recentOutput = '';
+                keptOnExitError = false;
+                this.zone.run(() => this.reviveTimeoutFailedTask(task));
+            }
             sessionEvents.add(pane.session?.closed$.subscribe(onSessionClosed));
             sessionEvents.add(pane.session?.destroyed$.subscribe(stopped));
         };
@@ -3438,8 +3528,13 @@ export class WorkspaceService implements OnDestroy {
                 this.zone.run(() => this.reviveTimeoutFailedTask(task));
             }
             const text = typeof data === 'string' ? data : Buffer.isBuffer(data) ? data.toString('utf8') : String(data ?? '');
+            if (!isTerminalProtocolReply(text)) {
+                hasRealUserInput = true;
+                if (isUserExitKeystroke(text)) userExitRequestedAt = Date.now();
+            }
             if (/[\r\n]|\x1bOM|\x1b\[13;[0-9;]*u/.test(text)) {
                 const submitted = text.startsWith('\x1b') ? inputLine : inputLine + text.split(/[\r\n]/, 1)[0];
+                if (isCliExitCommand(submitted)) userExitRequestedAt = Date.now();
                 const reauthCmd = isCliReauthCommand(submitted) || screenHasSelectedReauthCommand(pane.frontend?.xterm);
                 if (!reauthCmd) this.turnArmed.add(task.id);
                 if (screenHasSelectedUpdateNow(pane.frontend?.xterm) || isCliSelfUpdateCommand(submitted)) {
@@ -3696,7 +3791,7 @@ export class WorkspaceService implements OnDestroy {
         }
         events.add(pane.destroyed$.subscribe(() => {
             const wasSelected = this.selected === task;
-            const discard = shouldDiscardEmpty();
+            const discard = shouldDiscardEmpty() || (keptOnExitError && !this.hasPersistedSession(task));
             this.release(task);
             if (discard) this.zone.run(() => this.discardEmptyTask(task));
             else stopped();
@@ -3706,14 +3801,23 @@ export class WorkspaceService implements OnDestroy {
         let oscRemainder = '';
         let oscProgressRemainder = '';
         events.add(pane.output$?.subscribe(output => {
+            if (trackedAi) {
+                recentOutput = (recentOutput + output).slice(-4096);
+                if (keptOnExitError && task.status === 'failed') {
+                    const lateError = extractTerminalExitError(recentOutput, pane.frontend?.xterm);
+                    if (lateError && lateError !== task.error) {
+                        this.zone.run(() => { task.error = lateError; });
+                    }
+                }
+            }
             const activeUpdate = this.updatingTasks.get(task.id);
             if (activeUpdate) {
                 activeUpdate.output = (activeUpdate.output + stripTerminalEscapes(output)).slice(-4096);
                 if (Date.now() - activeUpdate.startedAt > 1500
                     && /\b(?:already\s+up\s+to\s+date|no\s+updates?\s+available|is\s+up\s+to\s+date)\b/i.test(activeUpdate.output)) {
                     this.updatingTasks.delete(task.id);
-                    if (pane.profile && pane.profile.behaviorOnSessionEnd !== 'close') {
-                        try { pane.profile.behaviorOnSessionEnd = 'close'; } catch { /* Ignore readonly profile proxy. */ }
+                    if (pane.profile && pane.profile.behaviorOnSessionEnd !== defaultSessionEndBehavior) {
+                        try { pane.profile.behaviorOnSessionEnd = defaultSessionEndBehavior; } catch { /* Ignore readonly profile proxy. */ }
                     }
                 } else if (task.activity !== 'working') {
                     this.zone.run(() => this.setActivity(task, 'working'));
@@ -4027,8 +4131,9 @@ export class WorkspaceService implements OnDestroy {
             }
         } finally {
             this.restartingTasks.delete(task.id);
-            if (pane.profile && pane.profile.behaviorOnSessionEnd !== 'close') {
-                try { pane.profile.behaviorOnSessionEnd = 'close'; } catch {}
+            const targetBehavior = isTrackedAiTask(task) ? 'keep' : 'close';
+            if (pane.profile && pane.profile.behaviorOnSessionEnd !== targetBehavior) {
+                try { pane.profile.behaviorOnSessionEnd = targetBehavior; } catch {}
             }
         }
     }
