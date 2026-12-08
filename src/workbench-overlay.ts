@@ -236,6 +236,14 @@ interface RemovedProjectGroup {
         .cli-identity { display:flex; align-items:center; gap:10px; min-width:0; }
         .cli-identity strong { display:block; }
         .cli-identity code { display:block; font-family:var(--oneai-mono-font,Consolas,monospace); font-size:var(--oneai-size-caption); opacity:.68; }
+        .cli-controls { display:flex; align-items:center; gap:8px; flex:none; }
+        .cli-switch { display:grid; place-items:center; width:38px; height:28px; padding:0; border:0; background:transparent; }
+        .cli-switch-track { position:relative; box-sizing:border-box; width:30px; height:16px; border-radius:999px;
+            border:1px solid color-mix(in srgb,currentColor 42%,transparent); color:var(--palette-fg-subtle,inherit); }
+        .cli-switch-track::before { content:''; position:absolute; top:2px; left:2px; width:10px; height:10px;
+            border-radius:50%; background:currentColor; }
+        .cli-switch[aria-checked="true"] .cli-switch-track { color:var(--accent); background:color-mix(in srgb,var(--accent) 20%,transparent); }
+        .cli-switch[aria-checked="true"] .cli-switch-track::before { transform:translateX(14px); }
 
         .state-badge { display:inline-flex; align-items:center; gap:5px; padding:0; border-radius:0;
             font-size:var(--oneai-size-small); font-weight:600; line-height:1.2; white-space:nowrap;
@@ -753,15 +761,15 @@ interface RemovedProjectGroup {
 
                     <div *ngSwitchCase="'cli'" class="settings-page">
                         <div>
-                            <h3 class="section-title">{{ i18n.text('CLI 可用性检测', 'CLI Availability Check') }}</h3>
-                            <p class="section-desc">{{ i18n.text('按所选环境的 PATH 查找命令，项目菜单使用上次检测的结果。', 'Looks up commands on the selected environment PATH. Project menus use the latest cached results.') }}</p>
+                            <h3 class="section-title">{{ i18n.text('AI CLI 显示与检测', 'AI CLI Visibility & Detection') }}</h3>
+                            <p class="section-desc">{{ i18n.text('关闭开关后，该 CLI 会从所选环境的项目侧栏和右键启动菜单中隐藏。', 'Turn off a switch to hide that CLI from the project sidebar and launch menus for the selected environment.') }}</p>
                         </div>
                         <div class="actions">
                             <div style="display:flex;align-items:center;gap:10px">
                                 <button #cliEnvTrigger type="button" class="cselect-trigger" style="width:210px"
-                                    [attr.aria-label]="i18n.text('CLI 检测环境', 'CLI check environment')" [attr.aria-expanded]="cliEnvMenuOpen"
+                                    [attr.aria-label]="i18n.text('CLI 运行环境', 'CLI environment')" [attr.aria-expanded]="cliEnvMenuOpen"
                                     (click)="toggleCliEnvMenu(cliEnvTrigger, $event)">
-                                    <span>{{ cliDistro ? 'WSL · ' + cliDistro : 'PowerShell 7' }}</span>
+                                    <span>{{ cliDistro ? 'WSL · ' + cliDistro : 'Windows · PowerShell 7' }}</span>
                                     <i class="fas fa-angle-down" aria-hidden="true"></i>
                                 </button>
                                 <span *ngIf="detectedCli as found" class="neutral-pill">
@@ -776,7 +784,7 @@ interface RemovedProjectGroup {
                             [style.left.px]="cliEnvLeft" [style.top.px]="cliEnvTop" [style.width.px]="cliEnvWidth"
                             (click)="$event.stopPropagation()">
                             <button type="button" class="cselect-option" [class.selected]="!cliDistro" (click)="selectCliEnvironment('')">
-                                <span>PowerShell 7</span>
+                                <span>Windows · PowerShell 7</span>
                                 <span style="color:var(--accent)">{{ !cliDistro ? '✓' : '' }}</span>
                             </button>
                             <button *ngFor="let distro of distros; trackBy: trackByValue" type="button" class="cselect-option"
@@ -791,10 +799,17 @@ interface RemovedProjectGroup {
                                     <img width="16" height="16" [src]="cli.source" [class.codex-mark]="cli.executable === 'codex'" alt="">
                                     <span><strong>{{ cli.name }}</strong><code>{{ cli.executable }}</code></span>
                                 </span>
-                                <span *ngIf="detectedCli as found" class="state-badge"
-                                    [class.detected]="found.includes(cli.executable)" [class.undetected]="!found.includes(cli.executable)">
-                                    {{ found.includes(cli.executable) ? i18n.text('已检测到', 'Detected') : i18n.text('未检测到', 'Not found') }}
-                                </span>
+                                <div class="cli-controls">
+                                    <span *ngIf="detectedCli as found" class="state-badge"
+                                        [class.detected]="found.includes(cli.executable)" [class.undetected]="!found.includes(cli.executable)">
+                                        {{ found.includes(cli.executable) ? i18n.text('已检测到', 'Detected') : i18n.text('未检测到', 'Not found') }}
+                                    </span>
+                                    <button type="button" role="switch" class="cli-switch"
+                                        [attr.aria-label]="i18n.text('显示 ' + cli.name, 'Show ' + cli.name)"
+                                        [attr.aria-checked]="workspace.isCliVisible(cli.executable, cliDistro)" (click)="toggleCliVisibility(cli.executable)">
+                                        <span class="cli-switch-track" aria-hidden="true"></span>
+                                    </button>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -1010,7 +1025,7 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
         this.sections = [
             { key: 'appearance', label: this.i18n.text('外观', 'Appearance'), icon: 'fa-palette' },
             { key: 'directories', label: this.i18n.text('CLI 环境与目录', 'CLI Environments'), icon: 'fa-folder-open' },
-            { key: 'cli', label: this.i18n.text('CLI 检测', 'CLI Detection'), icon: 'fa-code' },
+            { key: 'cli', label: this.i18n.text('CLI 显示与检测', 'CLI Visibility & Detection'), icon: 'fa-code' },
             { key: 'sessions', label: this.i18n.text('会话管理', 'Sessions'), icon: 'fa-history' },
             { key: 'shortcuts', label: this.i18n.text('快捷键', 'Hotkeys'), icon: 'fa-keyboard' },
         ];
@@ -1793,6 +1808,16 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
         this.cliEnvMenuOpen = false;
         this.cliDistro = distro || undefined;
         void this.checkCli();
+    }
+
+    toggleCliVisibility(executable: string): void {
+        this.error = '';
+        try {
+            const visible = this.workspace.isCliVisible(executable, this.cliDistro);
+            this.workspace.setCliVisible(executable, !visible, this.cliDistro);
+        } catch {
+            this.error = this.i18n.text('无法保存 CLI 显示设置，请重试。', 'Unable to save CLI visibility settings. Please retry.');
+        }
     }
 
     restoreSession(item: RemovedSession): void {

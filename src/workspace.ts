@@ -638,11 +638,25 @@ export function openCodeActivity(screen: TerminalScreen): CodexActivity | undefi
 const projectsKey = 'tabby-oneai.projects.v1';
 const tasksKey = 'tabby-oneai.tasks.v1';
 const cliCacheKey = 'tabby-oneai.cli-detection.v1';
+const legacyHiddenCliKey = 'tabby-oneai.hidden-cli.v1';
 const sidebarSnapshotKey = 'tabby-oneai.sidebar-snapshot.v1';
 const sidebarSnapshotMaxAgeMs = 7 * 86_400_000;
 const cliExecutables = supportedCli.map(cli => cli.executable);
 const cliSignature = cliExecutables.join(',') + ':v3';
 const recentLimit = 5;
+
+function hiddenCliStorageKey(distro: string | undefined): string {
+    const environment = distro ? `wsl:${distro.toLowerCase()}` : 'windows';
+    return `tabby-oneai.hidden-cli.v2:${environment}`;
+}
+
+function loadHiddenCli(key: string): ReadonlySet<string> | undefined {
+    try {
+        const stored: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+        if (Array.isArray(stored)) return new Set(cliExecutables.filter(executable => stored.includes(executable)));
+    } catch { /* Invalid or unavailable settings fall back to defaults. */ }
+    return undefined;
+}
 
 interface CliCacheEntry { id: string; signature: string; available: string[]; }
 type ProjectRecord = Project & { removed?: boolean; addedAt?: number; pinned?: boolean };
@@ -1033,6 +1047,8 @@ export class WorkspaceService implements OnDestroy {
     private readonly cliCache = new Map(load<CliCacheEntry>(cliCacheKey)
         .filter(item => item.signature === cliSignature && Array.isArray(item.available))
         .map(item => [item.id, item.available]));
+    private readonly legacyHiddenCli = loadHiddenCli(legacyHiddenCliKey) ?? new Set<string>();
+    private readonly hiddenCliByEnvironment = new Map<string, ReadonlySet<string>>();
     private readonly cliProbes = new Map<string, Promise<string[]>>();
     readonly cliDirectories = new CliDirectories();
     private readonly cliHistory = new CliHistory(this.cliDirectories);
@@ -1356,6 +1372,32 @@ export class WorkspaceService implements OnDestroy {
 
     tasksFor(project: Project): Task[] {
         return this.tasks.filter(task => task.projectId === project.id && !this.isTaskRemoved(task));
+    }
+
+    private hiddenCliFor(key: string): ReadonlySet<string> {
+        let hidden = this.hiddenCliByEnvironment.get(key);
+        if (!hidden) {
+            hidden = loadHiddenCli(key) ?? this.legacyHiddenCli;
+            this.hiddenCliByEnvironment.set(key, hidden);
+        }
+        return hidden;
+    }
+
+    isCliVisible(executable: string, distro: string | undefined): boolean {
+        return !this.hiddenCliFor(hiddenCliStorageKey(distro)).has(executable);
+    }
+
+    setCliVisible(executable: string, visible: boolean, distro: string | undefined): void {
+        if (!cliExecutables.includes(executable)) return;
+        const key = hiddenCliStorageKey(distro);
+        const current = this.hiddenCliFor(key);
+        if (current.has(executable) === !visible) return;
+        const hidden = new Set(current);
+        if (visible) hidden.delete(executable);
+        else hidden.add(executable);
+        localStorage.setItem(key, JSON.stringify([...hidden]));
+        this.hiddenCliByEnvironment.set(key, hidden);
+        this.treeVersion++;
     }
 
     cachedCli(distro?: string): readonly string[] | undefined {

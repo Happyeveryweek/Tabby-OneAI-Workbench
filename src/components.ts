@@ -768,12 +768,12 @@ const theme = `
             <ng-container *ngIf="!actionGroup && !actionSession">
                 <p *ngIf="detecting" class="quiet" role="status">{{ i18n.text('正在检测 CLI…', 'Detecting CLIs…') }}</p>
                 <p *ngIf="cliProbeFailed" class="quiet" role="status">{{ i18n.text('CLI 检测失败，可在设置中重试。', 'CLI detection failed. Retry in Settings.') }}</p>
-                <p *ngIf="!detecting && !cliProbeFailed && !cliOptions.length" class="quiet" role="status">{{ i18n.text('未检测到当前环境的 AI CLI。', 'No AI CLIs detected in this environment.') }}</p>
+                <p *ngIf="!detecting && !cliProbeFailed && !cliOptions.length" class="quiet" role="status">{{ hasDetectedProjectClis ? i18n.text('当前环境的 AI CLI 均已隐藏。', 'All detected AI CLIs in this environment are hidden.') : i18n.text('未检测到当前环境的 AI CLI。', 'No AI CLIs detected in this environment.') }}</p>
                 <div *ngFor="let item of cliOptions; trackBy: byExec" class="launch-row">
                     <button type="button" [attr.data-cli]="item.executable" (click)="launchCliFromAction(item)"><img width="16" height="16" [src]="item.source" [class.codex-mark]="item.executable === 'codex'" alt="">{{ item.name }}</button>
                     <button *ngIf="item.executable === 'codex' && accountOptions.length" class="account-launch" type="button" [attr.aria-label]="i18n.text('选择 Codex 账号', 'Choose Codex account')" [title]="i18n.text('选择 Codex 账号', 'Choose Codex account')" (click)="openCustomFromAction()"><i class="fas fa-user" aria-hidden="true"></i></button>
                 </div>
-                <button *ngIf="actionProject" type="button" [class.menu-divider]="cliOptions.length || detecting || cliProbeFailed" (click)="searchProjectSessions()">
+                <button *ngIf="actionProject" type="button" [class.menu-divider]="hasDetectedProjectClis || detecting || cliProbeFailed" (click)="searchProjectSessions()">
                     <i class="fas fa-search" aria-hidden="true"></i>{{ i18n.text('查找历史会话…', 'Find Session History…') }}
                 </button>
                 <button *ngIf="actionProject" type="button" (click)="refreshProjectHistoryFromAction()">
@@ -921,6 +921,7 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
     width = this.initialWidth();
     treeQuery = '';
     cliOptions: typeof supportedCli = [];
+    hasDetectedProjectClis = false;
     accountMenuOpen = false;
     accountMenuLeft = 0;
     accountMenuTop = 0;
@@ -1322,7 +1323,8 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
         for (const task of this.workspace.tasksFor(project)) groupFor(task.executable).tasks.push(task);
         for (const entry of this.workspace.recentFor(project) ?? []) groupFor(entry.cli?.executable ?? 'codex').history.push(entry);
         const priority = ['working', 'waiting', 'error', 'failed', 'starting', 'ready', 'online', 'dormant'];
-        const prepared = [...groups.values()].map(group => {
+        const visibleGroups = [...groups.values()].filter(group => !group.executable || this.workspace.isCliVisible(group.executable, project.distro));
+        const prepared = visibleGroups.map(group => {
             const task = priority.map(status => group.tasks.find(item => statusDisplay(item) === status)).find(Boolean);
             const allRows: { id: string; title: string; time: number; task?: Task; entry?: HistoryEntry }[] = [];
             for (const item of [...group.tasks].reverse()) allRows.push({ id: item.id, title: item.name, time: this.workspace.sessionUpdatedAt(project, item), task: item });
@@ -1843,10 +1845,15 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
         }
     }
 
+    private setProjectCliOptions(available: readonly string[], distro: string | undefined): void {
+        this.hasDetectedProjectClis = available.length > 0;
+        this.cliOptions = supportedCli.filter(cli => available.includes(cli.executable) && this.workspace.isCliVisible(cli.executable, distro));
+    }
+
     private async loadProjectClis(project: Project, menu: HTMLElement, anchor: HTMLElement, pointer?: MouseEvent): Promise<void> {
         this.project = project;
         const cached = this.workspace.cachedCli(project.distro);
-        this.cliOptions = supportedCli.filter(cli => cached?.includes(cli.executable));
+        this.setProjectCliOptions(cached ?? [], project.distro);
         this.detecting = cached === undefined;
         this.cliProbeFailed = false;
         if (!menu.isConnected) return;
@@ -1856,7 +1863,7 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
             try {
                 const available = await this.workspace.availableCli(project.distro);
                 if (this.project !== project || !menu.isConnected || !menu.matches(':popover-open')) return;
-                this.cliOptions = supportedCli.filter(cli => available.includes(cli.executable));
+                this.setProjectCliOptions(available, project.distro);
             } catch {
                 if (this.project !== project || !menu.isConnected || !menu.matches(':popover-open')) return;
                 this.cliProbeFailed = true;
