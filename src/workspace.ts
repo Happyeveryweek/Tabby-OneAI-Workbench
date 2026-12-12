@@ -15,7 +15,7 @@ import { clip, hasStaleActiveCodexWindow, hasStaleCodexWindow, hasUnprintableTit
 import { CliHistory } from './cli-history';
 import type { CliSession } from './cli-history';
 import { extractMeterSettingsArg, prepareAgyMeter, recoverAgyMeter, watchAgyMeterFile } from './agy-meter';
-import { prepareAgyWslClipboard } from './agy-wsl-clipboard';
+import { prepareWslClipboard } from './agy-wsl-clipboard';
 import { agyQuotaForModel, agyQuotaSignature, hasStaleActiveAgyWindow, hasStaleAgyWindow, parseAgyUsage, preferAgyQuota } from './agy-status';
 import type { AgyStatus } from './agy-status';
 import { CliDirectories, configurableCli, directoryVariables } from './cli-directories';
@@ -24,11 +24,11 @@ import { WorkbenchI18n } from './i18n';
 type TaskStatus = 'starting' | 'running' | 'stopped' | 'failed';
 type StatusDisplay = TaskStatus | CodexActivity | 'online' | 'dormant';
 const statusLabels: Record<StatusDisplay, string> = {
-    starting: 'Starting', running: 'Running', working: 'Running', ready: 'Ready', waiting: 'Waiting',
+    starting: 'Starting', running: 'Running', working: 'Running', ready: 'Ready', confirm: 'Confirm',
     online: 'Online', dormant: 'Waiting', error: 'Error', stopped: 'Exited', failed: 'Failed',
 };
 const statusColors: Record<StatusDisplay, string> = {
-    starting: '#b89458', running: '#6699c4', working: '#6699c4', ready: '#73ab82', waiting: '#b89458',
+    starting: '#b89458', running: '#6699c4', working: '#6699c4', ready: '#73ab82', confirm: '#b89458',
     online: '#73ab82', dormant: '#b89458', error: '#c4727c', stopped: '#7b8696', failed: '#c4727c',
 };
 
@@ -101,7 +101,7 @@ export interface ProjectCandidateReport {
 
 export function isTaskActiveExecution(task: Task): boolean {
     const state = statusDisplay(task);
-    return state === 'working' || state === 'waiting' || state === 'starting';
+    return state === 'working' || state === 'confirm' || state === 'starting';
 }
 
 export function statusDisplay(task: Task): StatusDisplay {
@@ -236,7 +236,7 @@ function shouldMarkTaskUnread(
 ): boolean {
     if (task.status !== 'running' || selected === task || task.unread) return false;
     if (task.activity !== undefined || (task.executable && isTrackedAiTask({ executable: task.executable, codex: task.codex, cliSession: task.cliSession }))) {
-        return task.activity === 'working' || task.activity === 'waiting';
+        return task.activity === 'working' || task.activity === 'confirm';
     }
     return blurredAt === undefined || now - blurredAt >= 800;
 }
@@ -280,12 +280,24 @@ function pendingOsc(chunk: string, prefix: string, maxLength: number): string {
 }
 
 const confirmStreamInterruptLine = /(?:^|[\s│┃▌(\[•·▪■▫⬝\u2800-\u28ff])(?:esc|ctrl\+c)\s+(?:(?:again\s+)?to\s+|again\s+to\s+)?interrupt(?:\s|\)|\]|$)|\bsend a message to interrupt\b/i;
-const confirmStrongTitleLine = /^[│┃▌┌╭\s]*[△⚠?!●•]*\s*(?:Permission required|Action required|Confirmation required|Approval required|Waiting for (?:approval|confirmation|answers?|user input|response))\b/i;
-const confirmPromptText = /\b(?:Do you want to (?:proceed|allow|run|execute|make|apply)|Would you like to (?:run|execute|make|apply|edit|allow)|Allow once|Allow always|Always allow|Allow for (?:this )?session|Yes,\s*allow|Yes,\s*proceed|Yes,\s*and\s*(?:don't ask|allow)|Permission required|Waiting for (?:approval|confirmation|answers?)|Submit answers?|Type your own answer)\b/i;
+const confirmStrongTitleLine = /^[│┃▌┌╭\s]*[△⚠?!●•]*\s*(?:Permission required|Action required|Confirmation required|Approval required|Input required|User input required|Waiting for (?:approval|confirmation|answers?|user input|response)|(?:等待|需要)确认)\b/i;
+const confirmPromptText = /\b(?:Do you want to (?:proceed|allow|run|execute|make|apply|create|edit|write|read|delete|remove|modify|use|continue|approve|fetch|open|install)|Would you like to (?:run|execute|make|apply|edit|allow|approve|continue|confirm)|(?:Approve|Allow)\s+(?:this\s+)?(?:command|action|tool|edit|patch|request)|Allow once|Allow always|Always allow|Allow for (?:this )?session|Yes,\s*allow|Yes,\s*proceed|Yes,\s*and\s*(?:don't ask|allow)|Permission required|Waiting for (?:approval|confirmation|answers?|user input)|Question\s+\d+\/\d+|Submit answers?|Type your own answer|Write-in(?:\.\.\.|…))\b|^(?:[│┃▌┌╭]\s*)?Question(?:\s+\d+\/\d+)?(?:\s*:|\s*$)|是否(?:继续|允许|确认|执行)/i;
 const confirmOptionLine = /^(?:[│┃▌]\s*)?(?:[›❯>●◉]\s*)?(?:1\.\s*)?(?:Yes(?:,|\b)|Allow\b|Approve\b|Confirm\b|Proceed\b)/i;
-const confirmControlsLine = /\b(?:(?:Press\s+)?Enter\s+to\s+(?:confirm|select|submit|approve|allow)|Enter\s+(?:confirm|submit)|Esc(?:ape)?\s+to\s+(?:cancel|dismiss|reject|deny)|Esc\s+dismiss|Space\s+to\s+(?:toggle|select)|Tab\s+to\s+(?:switch|navigate)|↑\/↓|↑↓)\b|(?:^|\s)(?:\[y\/n\]|\(y\/n\)|\[Y\/n\]|\[y\/N\])(?:\s|$)/i;
-const confirmRejectText = /\b(?:Deny|Reject|Cancel|No(?:,|\b)|Don't allow|Esc(?:ape)?\s+to\s+(?:cancel|dismiss|reject|deny)|Esc\s+dismiss|Enter\s+to\s+(?:confirm|select|submit|approve|allow)|Enter\s+(?:confirm|submit)|\[y\/n\]|\(y\/n\)|\[Y\/n\]|\[y\/N\])\b/i;
-const idlePromptBarLine = /\?\s*for shortcuts\b|\b(?:accept-edits|acceptEdits|auto-edit)\s*·|\bAsk Codex to do anything\b|\bctrl\+p\s+commands\b|^(?:[│┃▌›>]\s*)?Ask anything(?:…|\.\.\.|,\s*\/\s*for commands)|\bType @ to mention\b/i;
+const confirmControlsLine = /\b(?:(?:Press\s+)?Enter\s+to\s+(?:confirm|select|submit|approve|allow|continue)|Enter\s+(?:confirm|submit|select|allow|approve)|Esc(?:ape)?\s+to\s+(?:cancel|dismiss|reject|deny|go\s+back|skip)|Esc(?:ape)?\s+(?:dismiss|cancel|skip|reject|deny)|Space\s+(?:to\s+)?(?:toggle|select)|Tab\s+to\s+(?:amend|switch|navigate))\b|(?:↑\/↓|↑↓)|(?:^|\s)(?:\[y\/n\]|\(y\/n\)|\[Y\/n\]|\[y\/N\])(?:\s|$)|按\s*Enter\s*确认/i;
+const confirmRejectText = /\b(?:Deny|Reject|Cancel|No(?:,|\b)|Don't allow|Esc(?:ape)?\s+to\s+(?:cancel|dismiss|reject|deny|skip)|Esc(?:ape)?\s+(?:dismiss|cancel|skip|reject|deny)|Enter\s+to\s+(?:confirm|select|submit|approve|allow)|Enter\s+(?:confirm|submit|select|allow|approve)|\[y\/n\]|\(y\/n\)|\[Y\/n\]|\[y\/N\])\b/i;
+const idleHardPromptBarLine = /\?\s*for shortcuts\b|\bAsk Codex to do anything\b|\bctrl\+p\s+commands\b|^(?:[│┃▌›>]\s*)?Ask anything(?:…|\.\.\.|,\s*\/\s*for commands)|\bType @ to mention\b/i;
+const idleModeFooterLine = /\b(?:accept[- ]edits|acceptEdits|auto-edit)\s*·/i;
+
+function screenBottomRow(screen: TerminalScreen): number {
+    const buffer = screen.buffer.active;
+    if (buffer.type === 'alternate') return screen.rows - 1;
+    for (let row = screen.rows - 1; row >= 0; row--) {
+        if (buffer.getLine(buffer.baseY + row)?.translateToString(true).trim()) {
+            return row;
+        }
+    }
+    return Math.min(screen.rows - 1, Math.max(0, buffer.cursorY));
+}
 
 export function hasConfirmPromptLines(lines: readonly string[]): boolean {
     const nonEmpty = lines.map(line => line.trim()).filter(Boolean);
@@ -294,9 +306,11 @@ export function hasConfirmPromptLines(lines: readonly string[]): boolean {
     if (bottomFooter.some(line => confirmStreamInterruptLine.test(line))) return false;
     const windowLines = nonEmpty.slice(0, 18);
     if (windowLines.some(line => confirmStrongTitleLine.test(line))) return true;
-    if (bottomFooter.some(line => idlePromptBarLine.test(line))) return false;
+    if (bottomFooter.some(line => idleHardPromptBarLine.test(line))) return false;
+    const footerHasControls = bottomFooter.some(line => confirmControlsLine.test(line));
+    if (!footerHasControls && bottomFooter.some(line => idleModeFooterLine.test(line))) return false;
     const controlLines = nonEmpty.slice(0, 8);
-    const hasControls = controlLines.some(line => confirmControlsLine.test(line));
+    const hasControls = footerHasControls || controlLines.some(line => confirmControlsLine.test(line));
     const hasPrompt = windowLines.some(line => confirmPromptText.test(line))
         || (windowLines.some(line => confirmOptionLine.test(line)) && windowLines.some(line => /\b(?:Deny|Reject|No(?:,|\b)|Don't allow|Cancel)\b/i.test(line)));
     if (hasPrompt && hasControls) return true;
@@ -311,26 +325,48 @@ export function hasConfirmPromptLines(lines: readonly string[]): boolean {
 export function hasScreenConfirmPrompt(screen?: TerminalScreen): boolean {
     if (!screen?.buffer?.active) return false;
     const buffer = screen.buffer.active;
-    const bottom = buffer.type === 'alternate' ? screen.rows - 1 : Math.min(screen.rows - 1, buffer.cursorY + 14);
+    const bottom = screenBottomRow(screen);
     const lines = Array.from({ length: Math.min(20, bottom + 1) }, (_, offset) =>
         buffer.getLine(buffer.baseY + bottom - offset)?.translateToString(true).trim() ?? '');
     return hasConfirmPromptLines(lines);
 }
 
-export function codexScreenIsWaiting(screen?: TerminalScreen): boolean {
+export function codexScreenIsConfirm(screen?: TerminalScreen): boolean {
     return hasScreenConfirmPrompt(screen);
+}
+
+export const codexScreenIsWaiting = codexScreenIsConfirm;
+
+const queuedWorkingPromptLine = /\bPress\s+up\s+to\s+edit\s+queued\s+messages\b|\(alt\+m\s+to\s+send\s+immediately\)/i;
+const activeBrailleSpinnerLine = /^[\u2800-\u28ff]\s+\S/;
+const backgroundTerminalWaitingLine = /\bWaiting\s+for\s+background\s+terminal\b/i;
+
+function hasActiveWorkingLineAbove(lineAt: (row: number) => string, upperRow: number, workingIndicator: RegExp): boolean {
+    let checked = 0;
+    for (let r = upperRow - 1; r >= Math.max(0, upperRow - 8) && checked < 5; r--) {
+        const text = lineAt(r);
+        if (!text) continue;
+        checked++;
+        if (workingIndicator.test(text) || activeBrailleSpinnerLine.test(text) || queuedWorkingPromptLine.test(text)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 export function hasScreenInterrupt(screen?: TerminalScreen): boolean {
     if (!screen?.buffer?.active || hasScreenConfirmPrompt(screen)) return false;
     const buffer = screen.buffer.active;
-    const bottom = buffer.type === 'alternate' ? screen.rows - 1 : Math.min(screen.rows - 1, buffer.cursorY + 14);
+    const bottom = screenBottomRow(screen);
     for (let offset = 0; offset < Math.min(18, bottom + 1); offset++) {
         const line = buffer.getLine(buffer.baseY + bottom - offset)?.translateToString(true).trim() ?? '';
         if (!line) continue;
         if (/(?:^|[\s│┃▌(\[•·▪■▫⬝\u2800-\u28ff])(?:esc|ctrl\+c)\s+(?:(?:again\s+)?to\s+|again\s+to\s+)?(?:interrupt|cancel|stop)(?:\s|\)|\]|$)/i.test(line)
             || /\bsend a message to interrupt\b/i.test(line)
-            || /\b(?:Working|Thinking)\s*\([^)]*\besc\b/i.test(line)) {
+            || /\b(?:Working|Thinking)\s*\([^)]*\besc\b/i.test(line)
+            || queuedWorkingPromptLine.test(line)
+            || backgroundTerminalWaitingLine.test(line)
+            || (offset < 10 && activeBrailleSpinnerLine.test(line))) {
             return true;
         }
     }
@@ -340,7 +376,7 @@ export function hasScreenInterrupt(screen?: TerminalScreen): boolean {
 function hasStreamingInterrupt(screen?: TerminalScreen): boolean {
     if (!screen?.buffer?.active) return false;
     const buffer = screen.buffer.active;
-    const bottom = buffer.type === 'alternate' ? screen.rows - 1 : Math.min(screen.rows - 1, buffer.cursorY + 12);
+    const bottom = screenBottomRow(screen);
     for (let offset = 0; offset < Math.min(16, bottom + 1); offset++) {
         const line = buffer.getLine(buffer.baseY + bottom - offset)?.translateToString(true).trim() ?? '';
         if (!line) continue;
@@ -356,7 +392,7 @@ function hasStreamingInterrupt(screen?: TerminalScreen): boolean {
 export function hasScreenAuthPrompt(screen?: TerminalScreen): boolean {
     if (!screen?.buffer?.active || hasStreamingInterrupt(screen) || hasActiveFooterTasks(screen)) return false;
     const buffer = screen.buffer.active;
-    const bottom = buffer.type === 'alternate' ? screen.rows - 1 : Math.min(screen.rows - 1, buffer.cursorY + 14);
+    const bottom = screenBottomRow(screen);
     const lines: string[] = [];
     for (let offset = 0; offset < Math.min(28, bottom + 1) && lines.length < 24; offset++) {
         const line = buffer.getLine(buffer.baseY + bottom - offset)?.translateToString(true).trim() ?? '';
@@ -384,12 +420,12 @@ export function hasScreenAuthPrompt(screen?: TerminalScreen): boolean {
 export function codexScreenIsIdle(screen?: TerminalScreen): boolean {
     if (!screen?.buffer?.active || hasScreenInterrupt(screen)) return false;
     const buffer = screen.buffer.active;
-    const bottom = buffer.type === 'alternate' ? screen.rows - 1 : Math.min(screen.rows - 1, buffer.cursorY + 12);
+    const bottom = screenBottomRow(screen);
     const lines = Array.from({ length: Math.min(16, bottom + 1) }, (_, offset) =>
         buffer.getLine(buffer.baseY + bottom - offset)?.translateToString(true).trim() ?? '').filter(Boolean);
     return lines.some(line =>
         /^(?:[│┃▌›>❯]\s*)?Ask Codex to do anything\b/i.test(line)
-        || (/\bContext\s+\d+(?:\.\d+)?%\s+used\b/i.test(line) && /\bStarting\b/i.test(line)));
+        || (/\bContext\s+\d+(?:\.\d+)?%\s+used\b/i.test(line) && /\b(?:Starting|Ready)\b/i.test(line)));
 }
 
 const terminalErrorLine = /^(?:[│┃▌⎿✖✗×!●•]\s*)*(?:Error|API\s*Error|APIError|Provider\s*Error|ProviderError|Retry\s*Error|RetryError|Authentication\s*Error|Permission\s*Error|Rate\s*limit\s*exceeded|Quota\s*exceeded|Request\s*failed|Retry\s*failed|Stream\s*disconnected|Exceeded\s*retry\s*limit|Fatal\s*error|Unhandled\s*error)\b[:：]?/i;
@@ -462,7 +498,7 @@ function hasRecentErrorAbove(lineAt: (row: number) => string, upperRow: number):
     return false;
 }
 
-function hasScreenAbort(screen?: TerminalScreen): boolean {
+export function hasScreenAbort(screen?: TerminalScreen): boolean {
     if (!screen?.buffer?.active) return false;
     const buffer = screen.buffer.active;
     const bottom = buffer.type === 'alternate' ? screen.rows - 1 : Math.min(screen.rows - 1, buffer.cursorY + 12);
@@ -477,7 +513,7 @@ function hasScreenAbort(screen?: TerminalScreen): boolean {
     return false;
 }
 
-function codexScreenHasError(screen?: TerminalScreen): boolean {
+export function codexScreenHasError(screen?: TerminalScreen): boolean {
     if (!screen?.buffer?.active) return false;
     const buffer = screen.buffer.active;
     const bottom = buffer.type === 'alternate' ? screen.rows - 1 : Math.min(screen.rows - 1, buffer.cursorY + 12);
@@ -492,12 +528,14 @@ export function terminalEditorActivity(screen: TerminalScreen): CodexActivity | 
     const border = /^[╭╰┌└]?[─━═]{12,}[╮╯┐┘]?$/;
     const workingBorder = /^[─━═]+\s+(?:[\u2800-\u28ff●•·*▪■▫⬝◦]\s*)?(?:Working|Thinking|Compacting|Auto-compacting|Retrying|Summarizing)\b/i;
     const workingIndicator = /^(?:[\u2800-\u28ff●•·*▪■▫⬝◦]\s*)?(?:Working|Thinking|Compacting|Auto-compacting|Retrying|Summarizing)\b/i;
-    const bottom = screen.rows - 1;
-    const recentRows = Array.from({ length: Math.min(20, bottom + 1) }, (_, offset) => lineAt(bottom - offset));
+    const recentBottom = screenBottomRow(screen);
+    const recentRows = Array.from({ length: Math.min(20, recentBottom + 1) }, (_, offset) => lineAt(recentBottom - offset));
     if (hasScreenAuthPrompt(screen) || hasConfirmPromptLines(recentRows)) {
-        return 'waiting';
+        return 'confirm';
     }
-    if (recentRows.slice(0, 16).some(line => /(?:^|[\s│┃▌(\[•·▪■▫⬝\u2800-\u28ff])(?:esc|ctrl\+c)\s+(?:(?:again\s+)?to\s+|again\s+to\s+)?(?:interrupt|cancel|stop)(?:\s|\)|\]|$)/i.test(line))) {
+    if (recentRows.slice(0, 16).some(line =>
+        /(?:^|[\s│┃▌(\[•·▪■▫⬝\u2800-\u28ff])(?:esc|ctrl\+c)\s+(?:(?:again\s+)?to\s+|again\s+to\s+)?(?:interrupt|cancel|stop)(?:\s|\)|\]|$)/i.test(line)
+        || queuedWorkingPromptLine.test(line))) {
         return 'working';
     }
     if (hasActiveFooterTasks(screen)) {
@@ -514,16 +552,16 @@ export function terminalEditorActivity(screen: TerminalScreen): CodexActivity | 
         } else if (lower - row <= 12 && workingBorder.test(line)) {
             return 'working';
         } else if (border.test(line)) {
-            if (lower - row <= 12 && workingIndicator.test(lineAt(row - 1))) return 'working';
+            if (lower - row <= 12 && hasActiveWorkingLineAbove(lineAt, row, workingIndicator)) return 'working';
             return hasRecentErrorAbove(lineAt, row) ? 'error' : 'ready';
         }
     }
     // Fallback for borderless shaded input boxes (e.g. '>' prompt above '? for shortcuts' or mode footer).
     if (recentRows.some(line => /\?\s*for shortcuts\b|\b(?:accept-edits|acceptEdits|auto-edit|plan|default)\s*·/i.test(line))) {
-        for (let row = bottom; row >= Math.max(0, bottom - 18); row--) {
+        for (let row = recentBottom; row >= Math.max(0, recentBottom - 18); row--) {
             const line = lineAt(row);
             if (/^(?:[│┃▌]\s*)?[>›❯](?:\s|$)/.test(line)) {
-                if (row > 0 && workingIndicator.test(lineAt(row - 1))) return 'working';
+                if (row > 0 && hasActiveWorkingLineAbove(lineAt, row, workingIndicator)) return 'working';
                 return hasRecentErrorAbove(lineAt, row) ? 'error' : 'ready';
             }
         }
@@ -562,7 +600,7 @@ export function grokActivity(screen: TerminalScreen): CodexActivity | undefined 
         buffer.getLine(buffer.baseY + bottom - offset)?.translateToString(true).trim() ?? '');
     if (hasScreenAuthPrompt(screen) || hasConfirmPromptLines(lines)
         || lines.some(line => /(?:Allow|Approve|Reject|Deny)\b.*(?:\[y\/n\]|\(y\/n\)|enter to confirm)/i.test(line)
-            || /Permission required|Waiting for approval|Waiting for answers/i.test(line))) return 'waiting';
+            || /Permission required|Waiting for approval|Waiting for answers/i.test(line))) return 'confirm';
     if (lines.some(line => /(?:^|[\s│┃▌(\[•·▪■▫⬝\u2800-\u28ff])(?:esc|ctrl\+c)\s+(?:to\s+)?(?:interrupt|cancel|stop)(?:\s|\)|\]|$)/i.test(line)
         || /\bsend a message to interrupt\b/i.test(line))) return 'working';
     if (lines.some(line => /\bGrok\s+\d+(?:\.\d+)?\b.*(?:always-approve|auto|plan|default|acceptEdits)/i.test(line)
@@ -580,8 +618,8 @@ export function copilotActivity(screen: TerminalScreen): CodexActivity | undefin
     const bottom = buffer.type === 'alternate' ? screen.rows - 1 : Math.min(screen.rows - 1, buffer.cursorY + 14);
     const lines = Array.from({ length: Math.min(20, bottom + 1) }, (_, offset) =>
         buffer.getLine(buffer.baseY + bottom - offset)?.translateToString(true).trim() ?? '');
-    if (hasScreenAuthPrompt(screen) || lines.some(line => /(?:Allow|Approve|Yes,\s*and\s*allow|Permission required|for the rest of session)\b/i.test(line)
-        && /(?:Once|Always|Deny|Reject|\[y\/n\]|\(y\/n\)|enter to confirm)/i.test(lines.join(' ')))) return 'waiting';
+    if (hasScreenAuthPrompt(screen) || hasConfirmPromptLines(lines) || lines.some(line => /(?:Allow|Approve|Reject|Deny|Yes,\s*and\s*allow|Permission required|for the rest of session)\b/i.test(line)
+        && /(?:Once|Always|Deny|Reject|\[y\/n\]|\(y\/n\)|enter to confirm)/i.test(lines.join(' ')))) return 'confirm';
     if (lines.some(line => /(?:^|[\s│┃▌(\[•·▪■▫⬝\u2800-\u28ff])(?:esc|ctrl\+c)\s+(?:to\s+)?(?:cancel|interrupt|stop)(?:\s|\)|\]|$)/i.test(line))) return 'working';
     if (lines.some(line => /Type @ to mention|shift\+tab\b.*\bmode|\?\s*for shortcuts/i.test(line))) {
         return hasTrailingError(lines, 6) ? 'error' : 'ready';
@@ -600,7 +638,7 @@ export function parseProgressOsc(chunk: string): CodexActivity | undefined {
         const state = match[1];
         if (state === '1') last = 'working';
         else if (state === '2') last = 'error';
-        else if (state === '3') last = 'waiting';
+        else if (state === '3' || state === '4') last = 'confirm';
         else if (state === '0' && last !== 'error') last = 'ready';
     }
     return last;
@@ -609,12 +647,12 @@ export function parseProgressOsc(chunk: string): CodexActivity | undefined {
 export function grokTerminalTitle(text: string): CodexActivity | undefined {
     const value = text.trim();
     if (!value) return undefined;
-    if (/\bAction required\b/i.test(value) || /^\[!\]/.test(value)) return 'waiting';
+    if (/\bAction required\b/i.test(value) || /^\[!\]/.test(value)) return 'confirm';
     if (/^[\u2800-\u28ff]/.test(value)) return 'working';
     return undefined;
 }
 
-function parseProgramStatusOsc(chunk: string): CodexActivity | undefined {
+export function parseProgramStatusOsc(chunk: string): CodexActivity | undefined {
     const regex = /\x1b\]7501;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
     let match: RegExpExecArray | null;
     let last: CodexActivity | undefined;
@@ -623,7 +661,7 @@ function parseProgramStatusOsc(chunk: string): CodexActivity | undefined {
         if (!body || body.startsWith('?')) continue;
         const state = body.split(':').find(part => part.startsWith('state='))?.slice(6);
         if (state === 'working') last = 'working';
-        else if (state === 'blocked') last = 'waiting';
+        else if (state === 'blocked') last = 'confirm';
         else if (state === 'error') last = 'error';
         else if ((state === 'idle' || state === 'done') && last !== 'error') last = 'ready';
     }
@@ -637,7 +675,71 @@ function parseCompactNumber(raw: string, unit?: string): number {
     return Math.round(val * (u === 'm' ? 1_000_000 : u === 'k' ? 1_000 : 1));
 }
 
-function piFooterDetails(screen: TerminalScreen): SessionDetails | undefined {
+export interface TurnErrorGuard {
+    turnStartedAt: number;
+    clearedLedgerUpdatedAt?: number;
+}
+
+/** Guard real-time turn state against stale local ledger errors from prior turns. */
+export function resolveLedgerHasError(
+    ledgerHasError: boolean | undefined,
+    ledgerUpdatedAt: number | undefined,
+    guard: TurnErrorGuard | undefined,
+    currentActivity: CodexActivity | undefined,
+    screenHasAbort = false,
+): boolean {
+    if (!ledgerHasError || screenHasAbort) return false;
+    if (currentActivity === 'working') return false;
+    if (guard) {
+        if (ledgerUpdatedAt === undefined) return false;
+        if (guard.clearedLedgerUpdatedAt !== undefined && ledgerUpdatedAt <= guard.clearedLedgerUpdatedAt) {
+            return false;
+        }
+        if (ledgerUpdatedAt < guard.turnStartedAt - 1000) {
+            return false;
+        }
+    }
+    return true;
+}
+
+export const promptGateSettleMs = 650;
+
+export function hasScreenStartupLoading(screen?: TerminalScreen): boolean {
+    if (!screen?.buffer?.active) return false;
+    const buffer = screen.buffer.active;
+    const bottom = screenBottomRow(screen);
+    const lines = Array.from({ length: Math.min(16, bottom + 1) }, (_, offset) =>
+        buffer.getLine(buffer.baseY + bottom - offset)?.translateToString(true).trim() ?? '').filter(Boolean);
+    if (!lines.length) return true;
+    if (lines.some(line => /\bContext\s+\d+(?:\.\d+)?%\s+used\b/i.test(line) && /\bStarting\b/i.test(line))) {
+        return true;
+    }
+    const hasReadyPrompt = lines.some(line =>
+        /^(?:[│┃▌›>❯]\s*)?Ask Codex to do anything\b/i.test(line)
+        || /\?\s*for shortcuts\b/i.test(line)
+        || /(?:^|\s)ctrl\+p\s+commands(?:\s|$)/i.test(line));
+    if (hasReadyPrompt) return false;
+    return lines.some(line =>
+        /^(?:[\u2800-\u28ff●•·*▪■▫⬝◦]\s*)?(?:Starting|Initializing|Booting|Loading\s+(?:session|conversation|history|workspace|plugins|MCP|tools)|Restoring\s+(?:session|conversation|history)|Connecting\s+to\b)/i.test(line));
+}
+
+export function isPromptGateReady(input: {
+    now: number;
+    lastVisibleOutputAt?: number;
+    oscState?: CodexActivity;
+    screenStarting?: boolean;
+    settleMs?: number;
+}): boolean {
+    if (input.screenStarting) return false;
+    if (input.oscState === 'working' || input.oscState === 'confirm') return false;
+    const settleMs = input.settleMs ?? promptGateSettleMs;
+    if (input.lastVisibleOutputAt !== undefined && input.now - input.lastVisibleOutputAt < settleMs) {
+        return false;
+    }
+    return true;
+}
+
+export function piFooterDetails(screen: TerminalScreen): SessionDetails | undefined {
     const buffer = screen.buffer.active;
     const lineAt = (row: number) => buffer.getLine(buffer.baseY + row)?.translateToString(true).trim() ?? '';
     const startRow = Math.max(screen.rows - 1, Math.min(screen.rows - 1, buffer.cursorY + 12));
@@ -685,7 +787,7 @@ export function openCodeActivity(screen: TerminalScreen): CodexActivity | undefi
     if (hasConfirmPromptLines(lines)
         || lines.some(line => /^[│┃▌\s]*[△⚠]\s*Permission required\b/i.test(line))
         || (lines.some(line => /\bPermission required\b/i.test(line)) && lines.some(line => /\b(?:Allow once|Allow always|Reject)\b/i.test(line)))) {
-        return 'waiting';
+        return 'confirm';
     }
     if (footer.some(line => /(?:^|[\s│┃▌▪■▫⬝⬞◼◻◾◽•●·◦○◉◌⋯…\u2800-\u28ff]|\[⋯\]\s*)esc\s+(?:(?:again to\s+)?interrupt|stop)(?:\s|$)/i.test(line))) {
         return 'working';
@@ -723,6 +825,7 @@ interface CliCacheEntry { id: string; signature: string; available: string[]; }
 type ProjectRecord = Project & { removed?: boolean; addedAt?: number; pinned?: boolean };
 export interface RemovedSession {
     id: string;
+    deleted?: false;
     title: string;
     projectId: string;
     projectName?: string;
@@ -733,10 +836,16 @@ export interface RemovedSession {
     sessionKey?: string;
     entry?: HistoryEntry;
 }
+type RemovedSessionRecord = RemovedSession | (Pick<RemovedSession, 'id' | 'taskId' | 'sessionKey'> & { deleted: true });
 const removedSessionsKey = 'tabby-oneai.removed-sessions.v1';
 const sessionTitlesKey = 'tabby-oneai.session-titles.v1';
 const historyId = (distro: string | undefined, account: string, session: string, executable = 'codex') =>
     `${(distro ?? 'windows').toLowerCase()}|${account}|${executable}|${session.toLowerCase()}`;
+
+function codexInteractiveArgs(sessionId?: string): string[] {
+    // Inline mode gives Tabby's native selection ownership of mouse drags.
+    return ['-c', codexTitleOption, ...(sessionId ? ['resume', sessionId] : []), '--no-alt-screen'];
+}
 
 function loadSessionTitles(): Map<string, string> {
     const map = new Map<string, string>();
@@ -1034,9 +1143,10 @@ function sanitizeSnapshotEntry(entry: HistoryEntry): HistoryEntry {
 export class WorkspaceService implements OnDestroy {
     private projectRecords = load<ProjectRecord>(projectsKey).map(project => ({ ...project, ...projectLocation(project.directory, project.distro) }));
     projects = this.projectRecords.filter(project => !project.removed);
-    removedSessions = load<RemovedSession>(removedSessionsKey);
+    private removedSessionRecords = load<RemovedSessionRecord>(removedSessionsKey);
+    removedSessions = this.removedSessionRecords.filter(record => !record.deleted);
     private sessionTitles = loadSessionTitles();
-    tasks: Task[] = pruneStoredTasks(load<TaskRecord>(tasksKey)).map(task => ({
+    tasks: Task[] = pruneStoredTasks(load<TaskRecord>(tasksKey)).filter(task => !this.isTaskDeleted(task)).map(task => ({
         ...task, codex: task.codex ?? (isCodex(task.executable) && !task.args.length ? { accountId: defaultAccount } : undefined),
         status: 'stopped', unread: false,
     }));
@@ -1059,6 +1169,9 @@ export class WorkspaceService implements OnDestroy {
     private readonly bindings = new Map<string, { pane: Tab; events: Subscription }>();
     private readonly blurredAt = new Map<string, number>();
     private readonly turnArmed = new Set<string>();
+    private readonly turnErrorGuards = new Map<string, TurnErrorGuard>();
+    private readonly lastVisibleOutputAt = new Map<string, number>();
+    private readonly oscProgramState = new Map<string, CodexActivity>();
     private readonly newSessionExcludedKeys = new Map<string, Set<string>>();
     private readonly agyLiveSessionIds = new Map<string, string>();
     private readonly agyReauthSessions = new Map<string, { sessionId: string; sawAuthPrompt: boolean; triggeredAt: number; settleTimer?: ReturnType<typeof setTimeout> }>();
@@ -1235,7 +1348,7 @@ export class WorkspaceService implements OnDestroy {
     }
 
     private detailIntervalFor(task: Task, foreground: boolean): number {
-        const active = task.activity === 'working' || task.activity === 'waiting';
+        const active = task.activity === 'working' || task.activity === 'confirm';
         if (foreground) {
             if (active && cliBrand(task.executable)?.executable === 'agy') {
                 const lastPush = this.agyMeterLastPushAt.get(task.id) ?? 0;
@@ -1283,7 +1396,7 @@ export class WorkspaceService implements OnDestroy {
     private refreshRunningDetails(): void {
         if (this.isWindowHidden()) return;
         for (const task of this.tasks) {
-            if (task.status === 'running' && (task.activity === 'working' || task.activity === 'waiting')) {
+            if (task.status === 'running' && (task.activity === 'working' || task.activity === 'confirm')) {
                 this.reconcileStaleActivity(task);
             }
         }
@@ -1332,12 +1445,12 @@ export class WorkspaceService implements OnDestroy {
             this.zone.run(() => this.setTaskStatus(task, 'stopped'));
             return;
         }
-        if (task.activity !== 'working' && task.activity !== 'waiting') return;
+        if (task.activity !== 'working' && task.activity !== 'confirm') return;
         const screen = pane.frontend?.xterm;
         if (!screen) return;
         if (!this.updatingTasks.has(task.id) && hasScreenAuthPrompt(screen)) {
             this.authWaitingTasks.add(task.id);
-            if (task.activity !== 'waiting') this.zone.run(() => this.setActivity(task, 'waiting'));
+            if (task.activity !== 'confirm') this.zone.run(() => this.setActivity(task, 'confirm'));
             return;
         }
         const exec = cliBrand(task.executable)?.executable ?? task.cliSession?.executable;
@@ -1642,7 +1755,7 @@ export class WorkspaceService implements OnDestroy {
         if (!this.projects.some(item => item.id === project.id)) return;
         try {
             const limit = WorkspaceService.usagePreloadLimit;
-            const fetched = (await this.projectSessions(project, limit + 1 + this.removedSessions.length))
+            const fetched = (await this.projectSessions(project, limit + 1 + this.removedSessionRecords.length))
                 .filter(item => !this.isHistoryRemoved(item));
             if (token !== this.usagePreloadToken || this.isWindowHidden()) return;
             const limited = fetched.length > limit;
@@ -1686,6 +1799,11 @@ export class WorkspaceService implements OnDestroy {
         ]);
     }
 
+    syncProjectSidebar(project: Project): void {
+        void this.loadRecentHistory(project);
+        void this.refreshBranch(project);
+    }
+
     async refreshRuntimeHistory(distro?: string): Promise<void> {
         this.clearHistoryCache(distro);
         await Promise.all(this.projects.filter(project => project.distro === distro).map(project => this.loadRecentHistory(project)));
@@ -1696,7 +1814,7 @@ export class WorkspaceService implements OnDestroy {
         this.historyLoads.set(project.id, load);
         try {
             const limit = this.historyLimits.get(project.id) ?? recentLimit;
-            const entries = await this.projectSessions(project, limit + this.tasksFor(project).length + this.removedSessions.length + 1);
+            const entries = await this.projectSessions(project, limit + this.tasksFor(project).length + this.removedSessionRecords.length + 1);
             if (this.historyLoads.get(project.id) !== load) return;
             const counts = new Map<string, number>();
             const hasMore = new Set<string>();
@@ -2186,22 +2304,41 @@ export class WorkspaceService implements OnDestroy {
     }
 
     isHistoryRemoved(entry: HistoryEntry): boolean {
-        return this.removedSessions.some(item => item.sessionKey === this.entryKey(entry));
+        return this.isSessionKeyRemoved(this.entryKey(entry));
+    }
+
+    private isSessionKeyRemoved(key: string): boolean {
+        return this.removedSessionRecords.some(item => item.sessionKey === key);
+    }
+
+    private isSessionKeyDeleted(key: string): boolean {
+        return this.removedSessionRecords.some(item => item.deleted && item.sessionKey === key);
+    }
+
+    private storeRemovedSessionRecords(records: RemovedSessionRecord[]): void {
+        localStorage.setItem(removedSessionsKey, JSON.stringify(records));
+        this.removedSessionRecords = records;
+        this.removedSessions = records.filter(record => !record.deleted);
     }
 
     private entryKey(entry: HistoryEntry): string {
         return historyId(entry.scope.distro, entry.scope.id, entry.id, entry.cli?.executable);
     }
 
-    private taskSessionKey(task: Task): string | undefined {
-        const distro = this.projectFor(task)?.distro;
+    private taskSessionKey(task: TaskRecord): string | undefined {
+        const distro = this.projectById(task.projectId)?.distro;
         if (task.cliSession) return historyId(distro, task.cliSession.directoryId ?? defaultAccount, task.cliSession.id, task.cliSession.executable);
         return task.codex?.sessionId ? historyId(distro, task.codex.accountId, task.codex.sessionId) : undefined;
     }
 
     private isTaskRemoved(task: Task): boolean {
         const key = this.taskSessionKey(task);
-        return this.removedSessions.some(item => item.taskId === task.id || (key && item.sessionKey === key));
+        return this.removedSessionRecords.some(item => item.taskId === task.id || (key && item.sessionKey === key));
+    }
+
+    private isTaskDeleted(task: TaskRecord): boolean {
+        const key = this.taskSessionKey(task);
+        return this.removedSessionRecords.some(item => item.deleted && (item.taskId === task.id || (key && item.sessionKey === key)));
     }
 
     projectById(id: string): Project | undefined {
@@ -2220,6 +2357,7 @@ export class WorkspaceService implements OnDestroy {
     private persistSessionTitle(key: string | undefined, title?: string): void {
         if (!key) return;
         const normalized = title?.trim();
+        if (normalized && this.isSessionKeyDeleted(key)) return;
         if (normalized) this.sessionTitles.set(key, normalized);
         else this.sessionTitles.delete(key);
         localStorage.setItem(sessionTitlesKey, JSON.stringify(Object.fromEntries(this.sessionTitles)));
@@ -2330,8 +2468,7 @@ export class WorkspaceService implements OnDestroy {
             sessionKey,
             entry,
         };
-        save(removedSessionsKey, record);
-        this.removedSessions = load(removedSessionsKey);
+        this.storeRemovedSessionRecords([...load<RemovedSessionRecord>(removedSessionsKey), record]);
         if (task && this.selected === task) this.selectTask(null);
         this.treeVersion++;
         void this.loadRecentHistory(project);
@@ -2344,8 +2481,11 @@ export class WorkspaceService implements OnDestroy {
     restoreRemovedSessions(records: RemovedSession[]): void {
         if (!records.length) return;
         const ids = new Set(records.map(r => r.id));
+        const stored = load<RemovedSessionRecord>(removedSessionsKey);
+        const restorable = stored.filter((record): record is RemovedSession => !record.deleted && ids.has(record.id));
+        if (!restorable.length) return;
         const affectedProjects = new Set<Project>();
-        for (const record of records) {
+        for (const record of restorable) {
             if (!this.projects.some(project => project.id === record.projectId)) this.restoreProject(record.projectId);
             const project = this.projects.find(item => item.id === record.projectId);
             if (project) {
@@ -2353,11 +2493,37 @@ export class WorkspaceService implements OnDestroy {
                 if (record.entry && !this.historyTask(record.entry, project.id)) this.recordHistory(project, record.entry);
             }
         }
-        const next = load<RemovedSession>(removedSessionsKey).filter(item => !ids.has(item.id));
-        localStorage.setItem(removedSessionsKey, JSON.stringify(next));
-        this.removedSessions = next;
+        this.storeRemovedSessionRecords(stored.filter(item => item.deleted || !ids.has(item.id)));
         this.treeVersion++;
         for (const project of affectedProjects) void this.loadRecentHistory(project);
+    }
+
+    deleteRemovedSessions(records: readonly RemovedSession[]): void {
+        const ids = new Set(records.map(record => record.id));
+        const stored = load<RemovedSessionRecord>(removedSessionsKey);
+        if (!stored.some(record => !record.deleted && ids.has(record.id))) return;
+        this.storeRemovedSessionRecords(stored.flatMap((record): RemovedSessionRecord[] => {
+            if (record.deleted || !ids.has(record.id)) return [record];
+            const task = this.tasks.find(item => item.id === record.taskId);
+            const sessionKey = record.sessionKey ?? (record.entry ? this.entryKey(record.entry) : task && this.taskSessionKey(task));
+            // Keep only the identifiers needed to prevent rediscovery from the CLI's history.
+            return record.taskId || sessionKey ? [{ id: record.id, deleted: true, taskId: record.taskId, sessionKey }] : [];
+        }));
+        this.tasks = this.tasks.filter(task => this.bindings.has(task.id) || this.startingTask === task || !this.isTaskDeleted(task));
+        this.treeVersion++;
+        this.scheduleSidebarSnapshotSave();
+        const savedTasks = load<TaskRecord>(tasksKey);
+        const retainedTasks = savedTasks.filter(task => !this.isTaskDeleted(task));
+        if (retainedTasks.length < savedTasks.length) localStorage.setItem(tasksKey, JSON.stringify(retainedTasks));
+        const titles = loadSessionTitles();
+        let titlesChanged = false;
+        for (const record of this.removedSessionRecords) {
+            if (record.deleted && record.sessionKey) {
+                this.sessionTitles.delete(record.sessionKey);
+                if (titles.delete(record.sessionKey)) titlesChanged = true;
+            }
+        }
+        if (titlesChanged) localStorage.setItem(sessionTitlesKey, JSON.stringify(Object.fromEntries(titles)));
     }
 
     historyProject(entry: HistoryEntry): Project | undefined {
@@ -2445,19 +2611,14 @@ export class WorkspaceService implements OnDestroy {
                 const scope = await this.codex.scope(project.distro, task.codex.accountId);
                 command = {
                     executable: task.executable, codexHome: scope.directory,
-                    args: ['-c', codexTitleOption, ...(!isBrandNewSession && task.codex.sessionId ? ['resume', task.codex.sessionId] : [])],
+                    args: codexInteractiveArgs(isBrandNewSession ? undefined : task.codex.sessionId),
                 };
             } else if (cliBrand(task.executable)?.executable === 'agy' || cli === 'claude') {
                 task.detail = undefined;
                 meter = await prepareAgyMeter(project, command, cli === 'claude' ? 'claude' : 'agy', task.id).catch(() => undefined);
                 if (meter) command = meter.command;
-                if (project.distro && brandExec === 'agy') {
-                    const clip = await prepareAgyWslClipboard(project).catch(() => undefined);
-                    if (clip) {
-                        command = { ...command, wslClipBin: clip };
-                    }
-                }
             }
+            command = await prepareWslClipboard(project, command, brandExec);
             const pane = await this.profiles.openNewTabForProfile(profileFor(
                 task.id, `${task.name} · ${project.name}`, project, command, statusColors.starting,
                 isTrackedAiTask(task) ? 'keep' : 'close',
@@ -2486,6 +2647,9 @@ export class WorkspaceService implements OnDestroy {
     }
 
     async restoreHistory(entry: HistoryEntry): Promise<void> {
+        if (this.isSessionKeyDeleted(this.entryKey(entry))) {
+            throw new Error(this.i18n.text('这条工作台会话记录已删除。', 'This workbench session record was deleted.'));
+        }
         let project = this.historyProject(entry);
         const matching = this.historyTask(entry, project?.id);
         if (matching) {
@@ -2793,18 +2957,18 @@ export class WorkspaceService implements OnDestroy {
 
     private liveBackfillActivity(task: Task, screen: TerminalScreen): CodexActivity | undefined {
         const snap = snapshotScreen(screen);
-        if (hasScreenAuthPrompt(snap) || hasScreenConfirmPrompt(snap)) return 'waiting';
+        if (hasScreenAuthPrompt(snap) || hasScreenConfirmPrompt(snap)) return 'confirm';
         if (hasScreenInterrupt(snap) || hasActiveFooterTasks(snap)) return 'working';
         if (task.codex) {
-            if (codexScreenIsWaiting(snap)) return 'waiting';
+            if (codexScreenIsConfirm(snap)) return 'confirm';
             if (codexScreenIsIdle(snap)) {
-                return !hasScreenAbort(snap) && (task.error || task.detail?.hasError || codexScreenHasError(snap)) ? 'error' : 'ready';
+                return !hasScreenAbort(snap) && (task.error || this.hasEffectiveLedgerError(task, snap, task.detail?.hasError, task.detail?.updatedAt, 'ready') || codexScreenHasError(snap)) ? 'error' : 'ready';
             }
             return undefined;
         }
         if (!this.updatingTasks.has(task.id) && hasScreenAuthPrompt(screen)) {
             this.authWaitingTasks.add(task.id);
-            if (task.activity !== 'waiting') this.zone.run(() => this.setActivity(task, 'waiting'));
+            if (task.activity !== 'confirm') this.zone.run(() => this.setActivity(task, 'confirm'));
             return;
         }
         const exec = cliBrand(task.executable)?.executable ?? task.cliSession?.executable;
@@ -2831,6 +2995,14 @@ export class WorkspaceService implements OnDestroy {
         if (!screen) return { ok: false, reason: 'not-ready' };
         const liveActivity = this.liveBackfillActivity(task, screen);
         if (liveActivity !== 'ready' && liveActivity !== 'error') {
+            return { ok: false, reason: 'not-ready' };
+        }
+        if (!isPromptGateReady({
+            now: Date.now(),
+            lastVisibleOutputAt: this.lastVisibleOutputAt.get(task.id),
+            oscState: this.oscProgramState.get(task.id),
+            screenStarting: hasScreenStartupLoading(screen),
+        })) {
             return { ok: false, reason: 'not-ready' };
         }
         if (typeof pane.frontend?.supportsBracketedPaste !== 'function' || !pane.frontend.supportsBracketedPaste()) {
@@ -3066,10 +3238,26 @@ export class WorkspaceService implements OnDestroy {
         this.selectTask(matched);
     }
 
+    private hasEffectiveLedgerError(
+        task: Task,
+        screen?: TerminalScreen,
+        ledgerHasError = task.detail?.hasError,
+        ledgerUpdatedAt = task.detail?.updatedAt,
+        activity = task.activity,
+    ): boolean {
+        return resolveLedgerHasError(
+            ledgerHasError,
+            ledgerUpdatedAt,
+            this.turnErrorGuards.get(task.id),
+            activity,
+            hasScreenAbort(screen),
+        );
+    }
+
     private resolveTaskActivity(task: Task, pane: Tab, activity?: CodexActivity): CodexActivity | undefined {
         if (this.updatingTasks.has(task.id)) return 'working';
         const screen = pane.frontend?.xterm;
-        if (hasScreenAuthPrompt(screen)) return 'waiting';
+        if (hasScreenAuthPrompt(screen)) return 'confirm';
         if (activity !== 'working') return activity;
         if (task.codex && codexScreenIsIdle(screen)) return 'ready';
         if (!this.turnArmed.has(task.id) && !hasScreenInterrupt(screen) && !hasActiveFooterTasks(screen)) return 'ready';
@@ -3153,7 +3341,9 @@ export class WorkspaceService implements OnDestroy {
             const nextTokens = existingTokens !== undefined && detail.tokens !== undefined
                 ? Math.max(existingTokens, detail.tokens)
                 : (existingTokens ?? (task.cliSession ? undefined : detail.tokens));
-            const hasError = safeActivity === 'working' ? false : task.detail?.hasError;
+            const hasError = safeActivity === 'working'
+                ? false
+                : this.hasEffectiveLedgerError(task, screen, task.detail?.hasError, task.detail?.updatedAt, safeActivity);
             const now = Date.now();
             const sharedKey = !transcript && cliBrand(task.executable)?.executable === 'agy' ? this.authRuntimeKey(task) : undefined;
             const shared = sharedKey ? this.sharedAgyQuota.get(sharedKey) : undefined;
@@ -3190,11 +3380,11 @@ export class WorkspaceService implements OnDestroy {
                     void this.maybeAutoRefreshAgyQuota(task);
                 }
             }
-            const screenWaiting = Boolean(screen && terminalEditorActivity(screen) === 'waiting');
-            const isWaiting = safeActivity === 'waiting' || screenWaiting;
-            const tasksRunning = !isWaiting && hasActiveFooterTasks(screen);
+            const screenConfirm = Boolean(screen && terminalEditorActivity(screen) === 'confirm');
+            const isConfirm = safeActivity === 'confirm' || screenConfirm;
+            const tasksRunning = !isConfirm && hasActiveFooterTasks(screen);
             const screenErr = safeActivity === 'ready' && screen && terminalEditorActivity(screen) === 'error';
-            const rawResolved = isWaiting ? 'waiting' : tasksRunning ? 'working' : safeActivity === 'ready' && (hasError || screenErr) ? 'error' : safeActivity;
+            const rawResolved = isConfirm ? 'confirm' : tasksRunning ? 'working' : safeActivity === 'ready' && !hasScreenAbort(screen) && (hasError || screenErr) ? 'error' : safeActivity;
             const resolved = this.resolveTaskActivity(task, pane, rawResolved);
             if (fresh && (detail.quota || sessionId) && this.authWaitingTasks.has(task.id)) {
                 this.authWaitingTasks.delete(task.id);
@@ -3296,6 +3486,8 @@ export class WorkspaceService implements OnDestroy {
         const restoredKey = cliSession
             ? historyId(project.distro, cliSession.directoryId ?? defaultAccount, cliSession.id, cliSession.executable)
             : (codex?.sessionId ? historyId(project.distro, codex.accountId, codex.sessionId) : undefined);
+        if (this.removedSessionRecords.some(record => record.deleted &&
+            (record.taskId === taskId || (restoredKey && record.sessionKey === restoredKey)))) return;
         const savedCustomTitle = restoredKey ? this.sessionTitles.get(restoredKey) : undefined;
         return this.newTask({
             id: taskId,
@@ -3405,19 +3597,6 @@ export class WorkspaceService implements OnDestroy {
             };
             events.add(() => { pane.getRecoveryToken = origGetRecoveryToken; });
         }
-        const isWslAgy = Boolean(this.projectFor(task)?.distro && cliBrand(task.executable)?.executable === 'agy');
-        if (isWslAgy && pane.paste && pane.sendInput && this.platform.readClipboard) {
-            const origPaste = pane.paste.bind(pane);
-            pane.paste = async () => {
-                const text = this.platform.readClipboard?.();
-                if (!text) {
-                    pane.sendInput?.('\x1bv');
-                    return;
-                }
-                return origPaste();
-            };
-            events.add(() => { pane.paste = origPaste; });
-        }
         const trackedAi = isTrackedAiTask(task);
         const defaultSessionEndBehavior: 'keep' | 'close' = trackedAi ? 'keep' : 'close';
         if (pane.profile && pane.profile.behaviorOnSessionEnd !== defaultSessionEndBehavior) {
@@ -3480,6 +3659,9 @@ export class WorkspaceService implements OnDestroy {
                     if (events.closed || this.bindings.get(task.id)?.pane !== pane) return;
                     this.updatingTasks.delete(task.id);
                     this.turnArmed.delete(task.id);
+        this.turnErrorGuards.delete(task.id);
+        this.lastVisibleOutputAt.delete(task.id);
+        this.oscProgramState.delete(task.id);
                     if (pane.profile && pane.profile.behaviorOnSessionEnd !== defaultSessionEndBehavior) {
                         try { pane.profile.behaviorOnSessionEnd = defaultSessionEndBehavior; } catch { /* Ignore readonly profile proxy. */ }
                     }
@@ -3545,7 +3727,7 @@ export class WorkspaceService implements OnDestroy {
                         this.agyMeterActivities.delete(task.id);
                         this.beginAgyReauth(task, false);
                     }
-                    if (task.activity !== 'waiting') this.zone.run(() => this.setActivity(task, 'waiting'));
+                    if (task.activity !== 'confirm') this.zone.run(() => this.setActivity(task, 'confirm'));
                 } else if (cliExec === 'agy' && isCliSessionSwitchCommand(submitted)) {
                     this.clearAgyReauth(task.id);
                 }
@@ -3556,9 +3738,13 @@ export class WorkspaceService implements OnDestroy {
                 inputLine = inputLine.slice(0, -1);
             } else if (text === '\x03' || text === '\x15' || text.startsWith('\x1b')) {
                 inputLine = '';
-                if ((text === '\x03' || text === '\x1b') && task.activity === 'working' && !this.updatingTasks.has(task.id)) {
-                    const interruptTimer = setTimeout(() => {
+                const isInterruptKey = text === '\x03'
+                    || text === '\x1b'
+                    || /^\x1b\[(?:99;5|27(?:;1)?)(?::\d+)*u$/.test(text);
+                if (isInterruptKey && task.activity === 'working' && !this.updatingTasks.has(task.id)) {
+                    const checkInterruptSettled = () => {
                         if (events.closed || this.bindings.get(task.id)?.pane !== pane || this.updatingTasks.has(task.id)) return;
+                        if (task.activity !== 'working') return;
                         const screen = pane.frontend?.xterm;
                         if (!hasScreenInterrupt(screen) && !hasActiveFooterTasks(screen)) {
                             if (this.agyMeterActivities.get(task.id) === 'working') {
@@ -3566,8 +3752,13 @@ export class WorkspaceService implements OnDestroy {
                             }
                             this.zone.run(() => this.setActivity(task, 'ready'));
                         }
-                    }, 180);
-                    events.add(() => clearTimeout(interruptTimer));
+                    };
+                    const fastTimer = setTimeout(checkInterruptSettled, 180);
+                    const settleTimer = setTimeout(checkInterruptSettled, 650);
+                    events.add(() => {
+                        clearTimeout(fastTimer);
+                        clearTimeout(settleTimer);
+                    });
                 }
             } else if (/^[\x20-\x7e]+$/.test(text)) {
                 inputLine = (inputLine + text).slice(-64);
@@ -3576,7 +3767,7 @@ export class WorkspaceService implements OnDestroy {
         if (pane.frontend?.input$) watchInput();
         else events.add(pane.frontendReady$?.subscribe(watchInput));
         let hasOscStatus = false;
-        let screenWaitingOverride = false;
+        let screenConfirmOverride = false;
         if (restored && (cliExec === 'agy' || cliExec === 'claude')) {
             void this.restoreAgyMeter(task, pane, events);
         }
@@ -3586,10 +3777,10 @@ export class WorkspaceService implements OnDestroy {
                 this.zone.run(() => {
                     const screen = pane.frontend?.xterm;
                     const safeActivity = this.resolveTaskActivity(task, pane, activity);
-                    const nextActivity = safeActivity !== 'waiting' && (codexScreenIsWaiting(screen) || hasScreenAuthPrompt(screen))
-                        ? 'waiting'
+                    const nextActivity = safeActivity !== 'confirm' && (codexScreenIsConfirm(screen) || hasScreenAuthPrompt(screen))
+                        ? 'confirm'
                         : safeActivity === 'ready' && !hasScreenAbort(screen)
-                            && (task.error || task.detail?.hasError || codexScreenHasError(screen))
+                            && (task.error || this.hasEffectiveLedgerError(task, screen, task.detail?.hasError, task.detail?.updatedAt, 'ready') || codexScreenHasError(screen))
                             ? 'error' : safeActivity;
                     this.setActivity(task, nextActivity);
                     if (!id || id === this.titleIds.get(task.id)) return;
@@ -3614,16 +3805,16 @@ export class WorkspaceService implements OnDestroy {
                     const screen = snapshotScreen(terminal);
                     if (hasScreenAuthPrompt(screen)) {
                         this.authWaitingTasks.add(task.id);
-                        if (task.activity !== 'waiting') this.zone.run(() => this.setActivity(task, 'waiting'));
+                        if (task.activity !== 'confirm') this.zone.run(() => this.setActivity(task, 'confirm'));
                         return;
                     }
-                    if (codexScreenIsWaiting(screen)) {
+                    if (codexScreenIsConfirm(screen)) {
                         this.turnArmed.add(task.id);
-                        if (task.activity !== 'waiting') this.zone.run(() => this.setActivity(task, 'waiting'));
+                        if (task.activity !== 'confirm') this.zone.run(() => this.setActivity(task, 'confirm'));
                         return;
                     }
-                    if ((task.activity === 'working' || task.activity === 'waiting') && codexScreenIsIdle(screen)) {
-                        const next = !hasScreenAbort(screen) && (task.error || task.detail?.hasError || codexScreenHasError(screen)) ? 'error' : 'ready';
+                    if ((task.activity === 'working' || task.activity === 'confirm') && codexScreenIsIdle(screen)) {
+                        const next = !hasScreenAbort(screen) && (task.error || this.hasEffectiveLedgerError(task, screen, task.detail?.hasError, task.detail?.updatedAt, 'ready') || codexScreenHasError(screen)) ? 'error' : 'ready';
                         this.zone.run(() => this.setActivity(task, next));
                     } else if (task.activity !== 'working' && hasScreenInterrupt(screen)) {
                         this.turnArmed.add(task.id);
@@ -3696,7 +3887,7 @@ export class WorkspaceService implements OnDestroy {
                                 this.agyMeterActivities.delete(task.id);
                                 this.beginAgyReauth(task, true);
                             }
-                            if (task.activity !== 'waiting') this.zone.run(() => this.setActivity(task, 'waiting'));
+                            if (task.activity !== 'confirm') this.zone.run(() => this.setActivity(task, 'confirm'));
                             return;
                         }
                         if (hasScreenInterrupt(screen) || hasActiveFooterTasks(screen)) this.turnArmed.add(task.id);
@@ -3706,7 +3897,7 @@ export class WorkspaceService implements OnDestroy {
                             const elapsed = Date.now() - lastPush;
                             if (meterActivity === 'working' && task.activity === 'working' && elapsed < 6_000) {
                                 if (hasScreenConfirmPrompt(screen)) {
-                                    this.zone.run(() => this.setActivity(task, 'waiting'));
+                                    this.zone.run(() => this.setActivity(task, 'confirm'));
                                 } else {
                                     scheduleSettle(6_200 - elapsed);
                                 }
@@ -3724,22 +3915,24 @@ export class WorkspaceService implements OnDestroy {
                                 const lastPush = this.agyMeterLastPushAt.get(task.id) ?? 0;
                                 const meterFresh = Date.now() - lastPush < 6_000;
                                 const staleMeterWorking = meterActivity === 'working' && !meterFresh && (activity === 'ready' || activity === 'error');
-                                const effectiveMeter = staleMeterWorking ? undefined : meterActivity;
-                                if (staleMeterWorking && activity) {
+                                const staleMeterConfirm = meterActivity === 'confirm' && !hasScreenConfirmPrompt(screen) && !onAuthPrompt
+                                    && (hasScreenInterrupt(screen) || (!meterFresh && (activity === 'ready' || activity === 'error')));
+                                const effectiveMeter = (staleMeterWorking || staleMeterConfirm) ? undefined : meterActivity;
+                                if ((staleMeterWorking || staleMeterConfirm) && activity) {
                                     this.agyMeterActivities.set(task.id, activity);
                                 }
-                                const isWaiting = effectiveMeter === 'waiting' || activity === 'waiting';
-                                const tasksRunning = !isWaiting && hasActiveFooterTasks(screen);
-                                const resolved = this.resolveTaskActivity(task, pane, isWaiting ? 'waiting' : tasksRunning ? 'working' : activity === 'error' ? 'error' : (effectiveMeter ?? activity));
+                                const isConfirm = effectiveMeter === 'confirm' || activity === 'confirm';
+                                const tasksRunning = !isConfirm && (hasActiveFooterTasks(screen) || activity === 'working');
+                                const resolved = this.resolveTaskActivity(task, pane, isConfirm ? 'confirm' : tasksRunning ? 'working' : activity === 'error' ? 'error' : (effectiveMeter ?? activity));
                                 if (resolved && resolved !== task.activity) this.zone.run(() => this.setActivity(task, resolved));
                                 return;
                             }
                         }
                         if (hasOscStatus) {
-                            if (activity === 'waiting') {
-                                screenWaitingOverride = true;
-                            } else if (screenWaitingOverride && activity) {
-                                screenWaitingOverride = false;
+                            if (activity === 'confirm') {
+                                screenConfirmOverride = true;
+                            } else if (screenConfirmOverride && activity) {
+                                screenConfirmOverride = false;
                             } else if (activity !== 'error') {
                                 return;
                             }
@@ -3828,10 +4021,11 @@ export class WorkspaceService implements OnDestroy {
                 let oscActivity = combined.includes('\x1b]7501;') ? parseProgramStatusOsc(combined) : undefined;
                 if (oscActivity) {
                     hasOscStatus = true;
-                    screenWaitingOverride = false;
+                    screenConfirmOverride = false;
+                    this.oscProgramState.set(task.id, oscActivity);
                 }
                 if (oscActivity === 'ready' && !hasScreenAbort(pane.frontend?.xterm)
-                    && (task.detail?.hasError || (pane.frontend?.xterm && terminalEditorActivity(pane.frontend.xterm) === 'error'))) {
+                    && (this.hasEffectiveLedgerError(task, pane.frontend?.xterm, task.detail?.hasError, task.detail?.updatedAt, 'ready') || (pane.frontend?.xterm && terminalEditorActivity(pane.frontend.xterm) === 'error'))) {
                     oscActivity = 'error';
                 }
                 oscActivity = this.resolveTaskActivity(task, pane, oscActivity);
@@ -3845,10 +4039,10 @@ export class WorkspaceService implements OnDestroy {
                 let progressActivity = combined.includes('\x1b]9;4;') ? parseProgressOsc(combined) : undefined;
                 if (progressActivity) {
                     hasOscStatus = true;
-                    screenWaitingOverride = false;
+                    screenConfirmOverride = false;
                 }
                 if (progressActivity === 'ready' && !hasScreenAbort(pane.frontend?.xterm)
-                    && (task.detail?.hasError || (pane.frontend?.xterm && grokActivity(pane.frontend.xterm) === 'error'))) {
+                    && (this.hasEffectiveLedgerError(task, pane.frontend?.xterm, task.detail?.hasError, task.detail?.updatedAt, 'ready') || (pane.frontend?.xterm && grokActivity(pane.frontend.xterm) === 'error'))) {
                     progressActivity = 'error';
                 }
                 progressActivity = this.resolveTaskActivity(task, pane, progressActivity);
@@ -3865,11 +4059,16 @@ export class WorkspaceService implements OnDestroy {
                     this.setActivity(task, 'error');
                 });
             }
+            const now = Date.now();
             const opening = task.status === 'starting' || (task.status === 'failed' && task.error === sessionOpenTimeoutMessage);
-            const markUnread = shouldMarkTaskUnread(task, this.selected, this.blurredAt.get(task.id), Date.now());
+            const markUnread = shouldMarkTaskUnread(task, this.selected, this.blurredAt.get(task.id), now);
             const lookupDetails = task.status === 'running' && !this.detailPending.has(task.id)
-                && Date.now() - (this.detailTime.get(task.id) ?? 0) >= 4000 && this.isDefaultTaskName(task);
-            const visible = ((opening && !pane.session?.open) || markUnread || lookupDetails) && hasVisibleTerminalText(output);
+                && now - (this.detailTime.get(task.id) ?? 0) >= 4000 && this.isDefaultTaskName(task);
+            const trackSettle = trackedAi && now - (this.lastVisibleOutputAt.get(task.id) ?? 0) >= 120;
+            const visible = ((opening && !pane.session?.open) || markUnread || lookupDetails || trackSettle) && hasVisibleTerminalText(output);
+            if (visible && trackSettle) {
+                this.lastVisibleOutputAt.set(task.id, now);
+            }
             if (opening && (pane.session?.open || visible)) {
                 this.zone.run(() => this.reviveTimeoutFailedTask(task));
             }
@@ -3967,7 +4166,7 @@ export class WorkspaceService implements OnDestroy {
             command = {
                 executable: task.executable,
                 codexHome: directory,
-                args: ['-c', codexTitleOption, 'resume', task.codex.sessionId],
+                args: codexInteractiveArgs(task.codex.sessionId),
             };
         } else if (task.cliSession?.args?.length) {
             const resumeArgs = [...task.cliSession.args];
@@ -3978,13 +4177,8 @@ export class WorkspaceService implements OnDestroy {
                 ? ['--settings', existingSettings, ...resumeArgs]
                 : resumeArgs;
             command = env ? { executable: task.executable, args, env } : { executable: task.executable, args };
-            if (project.distro && brandExec === 'agy') {
-                const clip = await prepareAgyWslClipboard(project).catch(() => undefined);
-                if (clip) {
-                    command = { ...command, wslClipBin: clip };
-                }
-            }
         }
+        if (command) command = await prepareWslClipboard(project, command, brandExec);
         if (!command || this.bindings.get(task.id)?.pane !== pane) {
             if (dirty) try { pane.recoveryStateChangedHint?.next(); } catch {}
             return;
@@ -4109,6 +4303,9 @@ export class WorkspaceService implements OnDestroy {
         if (events.closed || this.bindings.get(task.id)?.pane !== pane) return;
         this.restartingTasks.add(task.id);
         this.turnArmed.delete(task.id);
+        this.turnErrorGuards.delete(task.id);
+        this.lastVisibleOutputAt.delete(task.id);
+        this.oscProgramState.delete(task.id);
         this.agyLiveSessionIds.delete(task.id);
         this.agyMeterActivities.delete(task.id);
         this.zone.run(() => {
@@ -4176,7 +4373,12 @@ export class WorkspaceService implements OnDestroy {
         if (pane) {
             const display = statusDisplay(task);
             pane.color = statusColors[display];
-            const nextIcon = cliTabIcon(task.executable, display === 'working' || display === 'running');
+            const iconState = display === 'working' || display === 'running'
+                ? 'running'
+                : display === 'confirm'
+                    ? 'confirm'
+                    : 'idle';
+            const nextIcon = cliTabIcon(task.executable, iconState);
             if (pane.icon !== nextIcon) pane.icon = nextIcon;
         }
         this.treeVersion++;
@@ -4186,10 +4388,15 @@ export class WorkspaceService implements OnDestroy {
         if (!activity || activity === task.activity || (task.status !== 'running' && task.status !== 'starting')) return;
         const previous = task.activity;
         task.activity = activity;
-        if (activity === 'working' && task.detail?.hasError) task.detail.hasError = false;
+        if (activity === 'working') {
+            const prevGuard = this.turnErrorGuards.get(task.id);
+            const clearedLedgerUpdatedAt = task.detail?.updatedAt ?? prevGuard?.clearedLedgerUpdatedAt;
+            this.turnErrorGuards.set(task.id, { turnStartedAt: Date.now(), clearedLedgerUpdatedAt });
+            if (task.detail?.hasError) task.detail.hasError = false;
+        }
         if (this.selected !== task && !task.unread && (
-            activity === 'waiting'
-            || ((previous === 'working' || previous === 'waiting') && (activity === 'ready' || activity === 'error'))
+            activity === 'confirm'
+            || ((previous === 'working' || previous === 'confirm') && (activity === 'ready' || activity === 'error'))
         )) {
             task.unread = true;
         }
@@ -4251,13 +4458,14 @@ export class WorkspaceService implements OnDestroy {
                     return item.updatedAt >= since
                         && !attached.has(key)
                         && !excluded?.has(key)
-                        && !this.removedSessions.some(rem => rem.sessionKey === key);
+                        && !this.isSessionKeyRemoved(key);
                 });
             }
             if (!matched) return;
             this.newSessionExcludedKeys.delete(task.id);
             this.zone.run(() => {
                 const switched = Boolean(task.cliSession && task.cliSession.id !== matched!.id);
+                if (switched) this.turnErrorGuards.delete(task.id);
                 task.cliSession = matched;
                 if (!task.args.length || switched || task.args[0] === matched!.args[0]) task.args = [...matched!.args];
                 if (task.customTitle) {
@@ -4328,6 +4536,9 @@ export class WorkspaceService implements OnDestroy {
         this.bindings.delete(task.id);
         this.blurredAt.delete(task.id);
         this.turnArmed.delete(task.id);
+        this.turnErrorGuards.delete(task.id);
+        this.lastVisibleOutputAt.delete(task.id);
+        this.oscProgramState.delete(task.id);
         this.newSessionExcludedKeys.delete(task.id);
         this.agyLiveSessionIds.delete(task.id);
         this.clearAgyReauth(task.id);
@@ -4351,6 +4562,12 @@ export class WorkspaceService implements OnDestroy {
 
     private saveTask(task: Task): void {
         this.treeVersion++;
+        const sessionKey = this.taskSessionKey(task);
+        if (sessionKey && this.removedSessionRecords.some(record => record.taskId === task.id && !record.sessionKey)) {
+            this.storeRemovedSessionRecords(load<RemovedSessionRecord>(removedSessionsKey).map(record =>
+                record.taskId === task.id && !record.sessionKey ? { ...record, sessionKey } : record));
+        }
+        if (this.isTaskDeleted(task)) return;
         const { id, projectId, name, customTitle, executable, args, codex, directory, cliSession, lastActiveAt, dataDirectory } = task;
         save<TaskRecord>(tasksKey, { id, projectId, name, customTitle, executable, args, codex, directory, cliSession, lastActiveAt, dataDirectory });
     }
@@ -4396,9 +4613,12 @@ export class WorkspaceService implements OnDestroy {
                     const agyModel = task.detail?.model ?? detail.model;
                     const mergedAgyQuota = preferAgyQuota(task.detail?.quota, sharedAgy);
                     const agyQuota = mergedAgyQuota ? agyQuotaForModel(mergedAgyQuota, agyModel) : undefined;
+                    const screen = this.bindings.get(task.id)?.pane.frontend?.xterm;
+                    const effectiveHasError = this.hasEffectiveLedgerError(task, screen, detail.hasError, detail.updatedAt, task.activity);
                     const nextDetail: SessionDetails = cli.executable === 'agy'
                         ? {
                             ...task.detail,
+                            updatedAt: detail.updatedAt ?? task.detail?.updatedAt,
                             model: agyModel,
                             effort: task.detail?.effort ?? detail.effort,
                             context: task.detail?.context ?? detail.context,
@@ -4406,31 +4626,34 @@ export class WorkspaceService implements OnDestroy {
                             liveUsage: task.detail?.liveUsage,
                             tokens: detail.tokens ?? task.detail?.tokens,
                             promptCount: detail.promptCount ?? task.detail?.promptCount,
-                            hasError: detail.hasError,
+                            hasError: effectiveHasError,
                         }
                         : cli.executable === 'claude'
                         ? {
                             ...task.detail,
+                            updatedAt: detail.updatedAt ?? task.detail?.updatedAt,
                             model: task.detail?.model ?? detail.model,
                             effort: task.detail?.effort ?? detail.effort,
                             context: task.detail?.context ?? detail.context,
                             tokens: detail.tokens ?? task.detail?.tokens,
                             promptCount: detail.promptCount ?? task.detail?.promptCount,
-                            hasError: detail.hasError,
+                            hasError: effectiveHasError,
                         }
                         : cli.executable === 'pi'
                         ? {
                             ...detail,
+                            updatedAt: detail.updatedAt ?? task.detail?.updatedAt,
                             model: live?.model ?? detail.model ?? task.detail?.model,
                             effort: live?.model ? live.effort : (detail.effort ?? task.detail?.effort),
                             context: live?.context ?? detail.context ?? task.detail?.context,
                             tokens: detail.tokens ?? task.detail?.tokens ?? live?.tokens,
                             promptCount: detail.promptCount ?? task.detail?.promptCount,
+                            hasError: effectiveHasError,
                         }
-                        : detail;
+                        : { ...detail, hasError: effectiveHasError };
                     const detailChanged = !sessionDetailEqual(task.detail, nextDetail);
                     const sidebarTimeChanged = Math.floor((task.detail?.updatedAt ?? 0) / 60_000) !== Math.floor((nextDetail.updatedAt ?? 0) / 60_000);
-                    const promoteError = Boolean(detail.hasError && task.status === 'running' && task.activity !== 'working' && task.activity !== 'waiting' && task.activity !== 'error');
+                    const promoteError = Boolean(effectiveHasError && task.status === 'running' && task.activity !== 'working' && task.activity !== 'confirm' && task.activity !== 'error');
                     if (detailChanged || promoteError) {
                         this.zone.run(() => {
                             if (detailChanged) {
@@ -4488,9 +4711,13 @@ export class WorkspaceService implements OnDestroy {
                         : (hasBrokenTitle ? clip(task.name) || undefined : undefined)))
                 : undefined;
             const nameChanged = Boolean(nextName && nextName !== task.name);
-            const detailChanged = !sessionDetailEqual(task.detail, detail);
-            const sidebarTimeChanged = Math.floor((task.detail?.updatedAt ?? 0) / 60_000) !== Math.floor((detail?.updatedAt ?? 0) / 60_000);
-            const promoteError = Boolean(detail?.hasError && task.status === 'running' && task.activity !== 'working' && task.activity !== 'waiting' && task.activity !== 'error');
+            const screen = this.bindings.get(task.id)?.pane.frontend?.xterm;
+            if (sessionChanged) this.turnErrorGuards.delete(task.id);
+            const effectiveHasError = this.hasEffectiveLedgerError(task, screen, detail?.hasError, detail?.updatedAt, task.activity);
+            const nextDetail = detail ? (Boolean(detail.hasError) === effectiveHasError ? detail : { ...detail, hasError: effectiveHasError }) : detail;
+            const detailChanged = !sessionDetailEqual(task.detail, nextDetail);
+            const sidebarTimeChanged = Math.floor((task.detail?.updatedAt ?? 0) / 60_000) !== Math.floor((nextDetail?.updatedAt ?? 0) / 60_000);
+            const promoteError = Boolean(effectiveHasError && task.status === 'running' && task.activity !== 'working' && task.activity !== 'confirm' && task.activity !== 'error');
             if (!sessionChanged && !nameChanged && !detailChanged && !promoteError) {
                 if (allowAutoRefresh && detail?.quota && hasStaleActiveCodexWindow(detail.quota)) {
                     void this.maybeAutoRefreshCodexQuota(task);
@@ -4504,11 +4731,6 @@ export class WorkspaceService implements OnDestroy {
                     if (task.customTitle) {
                         try { this.persistSessionTitle(this.taskSessionKey(task), task.name); } catch { /* Ignore storage quota errors. */ }
                     }
-                    const removal = this.removedSessions.find(item => item.taskId === task.id && !item.sessionKey);
-                    if (removal) {
-                        save(removedSessionsKey, { ...removal, sessionKey: this.taskSessionKey(task) });
-                        this.removedSessions = load(removedSessionsKey);
-                    }
                 }
                 if (nameChanged && nextName) {
                     task.name = nextName;
@@ -4521,8 +4743,8 @@ export class WorkspaceService implements OnDestroy {
                     void this.loadRecentHistory(project);
                 }
                 if (detailChanged) {
-                    task.detail = detail;
-                    if (detail?.promptCount !== undefined) task.promptCount = detail.promptCount;
+                    task.detail = nextDetail;
+                    if (nextDetail?.promptCount !== undefined) task.promptCount = nextDetail.promptCount;
                 }
                 if (detail?.quota && !hasStaleCodexWindow(detail.quota)) {
                     this.broadcastCodexQuota(scope.key, detail.quota);

@@ -48,14 +48,19 @@ const theme = `
     .quiet { opacity:.73 }
     .ellipsis { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
 
-    /* 全插件统一低饱和护眼状态视觉规范：Running = 柔蓝，Ready = 鼠尾草绿，Waiting = 暖砂金，Error = 干枯玫瑰红 */
+    /* 全插件统一低饱和护眼状态视觉规范：Running = 柔蓝，Ready = 鼠尾草绿，Confirm / Waiting = 暖砂金，Error = 干枯玫瑰红 */
     .running,.working { color:var(--oneai-accent) }
     .ready,.online,.safe { color:var(--oneai-green) }
-    .starting,.unread,.waiting,.dormant,.warn { color:var(--oneai-amber) }
+    .starting,.unread,.confirm,.waiting,.dormant,.warn { color:var(--oneai-amber) }
     .stopped { color:var(--palette-fg-faint,color-mix(in srgb,currentColor 52%,transparent)) }
     .failed,.error,.danger { color:var(--oneai-red) }
 
+    @keyframes oneai-confirm-pulse {
+        0%, 100% { opacity:.48; }
+        50% { opacity:1; }
+    }
     .dot { width:5px; height:5px; border-radius:50%; background:currentColor; flex:none; box-sizing:border-box; }
+    .dot.confirm { animation:oneai-confirm-pulse 1.8s ease-in-out infinite; }
     .dot.stopped,.stopped > .dot {
         background:transparent; border:1.5px solid currentColor;
     }
@@ -85,7 +90,7 @@ const theme = `
     .state-spinner i:nth-child(5) { animation-delay:-.24s; }
     .state-spinner i:nth-child(3) { animation-delay:-.12s; }
     @media (prefers-reduced-motion: reduce) {
-        .state-spinner i { animation:none; opacity:.85; }
+        .state-spinner i,.dot.confirm { animation:none; opacity:.85; }
     }
 
     .status-badge { display:inline-flex; align-items:center; gap:5px; padding:0; white-space:nowrap;
@@ -107,29 +112,40 @@ const theme = `
     selector: 'oneai-projects',
     styles: [theme, `
         :host { display:flex; flex:none; min-width:0; max-width:100% }
-        .panel { display:flex; flex-direction:column; position:relative; border-inline-end:1px solid var(--oneai-line);
+        .panel { display:flex; flex-direction:column; position:relative;
             background:var(--oneai-surface); max-width:41vw; min-height:0 }
+        .panel:not(.standalone) > :is(.tree-search-wrap, .tree-wrap, .folder-error, footer) {
+            border-inline-end:1px solid var(--oneai-line); }
         .panel.standalone { max-width:none; width:100%!important; border:0 }
-        header { position:relative; display:flex; align-items:center; justify-content:space-between;
-            min-height:max(74px,var(--oneai-header-height,0px)); padding:6px 12px 6px 14px; border-bottom:1px solid var(--oneai-line);
-            background:linear-gradient(180deg,color-mix(in srgb,var(--oneai-accent) 5%,var(--palette-panel,transparent)),transparent); }
-        .workbench-brand { display:flex; align-items:center; gap:10px; min-width:0; line-height:1.22; }
-        .brand-logo { width:33px; height:33px; border-radius:9px; display:grid; place-items:center; flex:none;
-            color:var(--oneai-accent); background:color-mix(in srgb,var(--oneai-accent) 14%,var(--palette-panel,transparent));
-            border:1px solid color-mix(in srgb,var(--oneai-accent) 30%,var(--oneai-line)); }
-        .brand-text { display:grid; gap:2px; min-width:0; }
-        .brand-title-row { display:flex; align-items:center; gap:6px; }
-        .brand-title-row strong { font-size:calc(var(--oneai-size) * 1.06); font-weight:700; }
-        .brand-text small { font-size:var(--oneai-size-caption); opacity:.74; }
-        .version { font:var(--oneai-size-small) var(--oneai-mono-font,Consolas,monospace); padding:1px 5px; border-radius:5px;
-            background:color-mix(in srgb,currentColor 8%,transparent); opacity:.78; }
-        .sidebar-toggle { width:28px; height:28px; min-height:28px; padding:0; display:grid; place-items:center;
-            color:var(--palette-fg-subtle,inherit); flex:none; }
+        header { position:relative; flex:none; display:flex; align-items:center; justify-content:space-between; gap:6px;
+            height:var(--oneai-header-height,var(--tabs-height,38px)); min-height:var(--oneai-header-height,var(--tabs-height,38px));
+            box-sizing:border-box; padding:var(--oneai-header-pad-top,0px) 8px 0; overflow:hidden;
+            border-bottom:1px solid var(--oneai-tabbar-line,var(--oneai-line));
+            background:var(--oneai-tabbar-bg,var(--palette-panel,var(--theme-bg-more,var(--oneai-surface))));
+            color:var(--oneai-tabbar-fg,inherit); -webkit-app-region:drag; }
+        header button { -webkit-app-region:no-drag; }
+        .fused-header { display:flex; align-items:center; gap:7px; min-width:0; flex:1; overflow:hidden; }
+        .sidebar-toggle { width:26px; height:26px; min-height:26px; padding:0; border-radius:6px; display:grid; place-items:center;
+            color:var(--oneai-tabbar-fg-subtle,var(--palette-fg-subtle,inherit)); flex:none; }
+        .sidebar-toggle svg { width:15px!important; height:15px!important; display:block; flex:none; }
+        .sidebar-toggle:hover:not(:disabled) { background:var(--oneai-tabbar-hover,var(--palette-hover,color-mix(in srgb,currentColor 8%,transparent)));
+            color:var(--oneai-tabbar-fg,inherit); }
+        .fused-context { display:inline-flex; align-items:center; gap:6px; min-width:0; flex:1; overflow:hidden; font-size:var(--oneai-size-meta); line-height:1.2; }
+        .fused-project { font-weight:600; color:var(--oneai-tabbar-fg,inherit); min-width:0; }
+        .fused-branch { display:inline-flex; align-items:center; gap:3px; flex:none; max-width:84px; overflow:hidden;
+            font:var(--oneai-size-caption) var(--oneai-mono-font,Consolas,monospace); color:var(--oneai-purple); }
+        .fused-branch svg { width:11px!important; height:11px!important; display:block; flex:none; opacity:.85; }
+        .fused-dirty { color:var(--oneai-amber); margin-inline-start:1px; flex:none; }
+        .fused-brand-quiet { font-size:var(--oneai-size-meta); font-weight:600; letter-spacing:.01em;
+            color:var(--oneai-tabbar-fg-subtle,var(--palette-fg-subtle,inherit)); opacity:.85; }
         .rail header { padding:0; justify-content:center }
+        .rail .fused-header { flex:none; justify-content:center; }
 
-        /* 侧栏快速筛选框 */
-        .tree-search-wrap { padding:8px 9px 3px; flex:none; }
-        .tree-search-box { display:flex; align-items:center; gap:7px; height:30px; padding:0 9px; border-radius:8px;
+        /* 侧栏快速筛选框：与右侧顶部状态栏严格等高齐平，形成第二条贯通水平线 */
+        .tree-search-wrap { flex:none; height:var(--oneai-status-height,36px); min-height:var(--oneai-status-height,36px);
+            box-sizing:border-box; display:flex; align-items:center; padding:0 8px;
+            border-bottom:1px solid var(--oneai-line); background:var(--oneai-surface); }
+        .tree-search-box { flex:1; min-width:0; display:flex; align-items:center; gap:7px; height:24px; padding:0 8px; border-radius:6px;
             background:var(--palette-panel,color-mix(in srgb,currentColor 4%,transparent)); border:1px solid var(--oneai-line); }
         .tree-search-box:focus-within { border-color:var(--oneai-accent); }
         .tree-search-box i { font-size:var(--oneai-size-caption); opacity:.62; }
@@ -153,11 +169,60 @@ const theme = `
         .project { margin-bottom:7px; border-radius:9px; overflow:hidden;
             background:color-mix(in srgb,currentColor 2.2%,transparent);
             border:1px solid color-mix(in srgb,var(--oneai-line) 76%,transparent);
-            transition:border-color .14s ease; }
+            transition:border-color .16s ease,box-shadow .16s ease,background .16s ease; }
         .project:last-child { margin-bottom:0; }
-        .project:hover:not(.active-project) { border-color:color-mix(in srgb,var(--oneai-line) 120%,currentColor 6%); }
-        .project.active-project { border-color:color-mix(in srgb,var(--oneai-accent) 44%,var(--oneai-line));
-            background:linear-gradient(180deg,color-mix(in srgb,var(--oneai-accent) 7%,transparent) 0%,color-mix(in srgb,currentColor 2.4%,transparent) 42px); }
+        .project:hover:not(.active-project):not(.running-project):not(.confirm-project) {
+            border-color:color-mix(in srgb,var(--oneai-accent) 34%,var(--oneai-line));
+            background:color-mix(in srgb,currentColor 3.6%,transparent);
+        }
+        @keyframes oneai-project-running-glow {
+            0%, 100% {
+                border-color:color-mix(in srgb,var(--oneai-accent) 58%,var(--oneai-line));
+                box-shadow:0 0 0 1px color-mix(in srgb,var(--oneai-accent) 16%,transparent);
+            }
+            50% {
+                border-color:color-mix(in srgb,var(--oneai-accent) 90%,var(--oneai-line));
+                box-shadow:0 0 0 1px color-mix(in srgb,var(--oneai-accent) 34%,transparent),
+                    0 0 10px -2px color-mix(in srgb,var(--oneai-accent) 30%,transparent);
+            }
+        }
+        @keyframes oneai-project-confirm-glow {
+            0%, 100% {
+                border-color:color-mix(in srgb,var(--oneai-amber) 60%,var(--oneai-line));
+                box-shadow:0 0 0 1px color-mix(in srgb,var(--oneai-amber) 18%,transparent);
+            }
+            50% {
+                border-color:color-mix(in srgb,var(--oneai-amber) 92%,var(--oneai-line));
+                box-shadow:0 0 0 1px color-mix(in srgb,var(--oneai-amber) 36%,transparent),
+                    0 0 10px -2px color-mix(in srgb,var(--oneai-amber) 32%,transparent);
+            }
+        }
+        .project.active-project {
+            border-color:color-mix(in srgb,var(--oneai-purple) 64%,var(--oneai-line));
+            box-shadow:0 0 0 1px color-mix(in srgb,var(--oneai-purple) 24%,transparent);
+            background:linear-gradient(180deg,color-mix(in srgb,var(--oneai-purple) 9%,transparent) 0%,color-mix(in srgb,currentColor 2.4%,transparent) 44px);
+        }
+        .project.running-project {
+            border-color:color-mix(in srgb,var(--oneai-accent) 76%,var(--oneai-line));
+            box-shadow:0 0 0 1px color-mix(in srgb,var(--oneai-accent) 26%,transparent);
+            background:linear-gradient(180deg,color-mix(in srgb,var(--oneai-accent) 8%,transparent) 0%,color-mix(in srgb,currentColor 2.4%,transparent) 44px);
+            animation:oneai-project-running-glow 2.8s ease-in-out infinite;
+        }
+        .project.active-project.running-project {
+            background:linear-gradient(180deg,color-mix(in srgb,var(--oneai-accent) 13%,transparent) 0%,color-mix(in srgb,currentColor 2.4%,transparent) 48px);
+        }
+        .project.confirm-project {
+            border-color:color-mix(in srgb,var(--oneai-amber) 78%,var(--oneai-line));
+            box-shadow:0 0 0 1px color-mix(in srgb,var(--oneai-amber) 28%,transparent);
+            background:linear-gradient(180deg,color-mix(in srgb,var(--oneai-amber) 10%,transparent) 0%,color-mix(in srgb,currentColor 2.4%,transparent) 44px);
+            animation:oneai-project-confirm-glow 2.2s ease-in-out infinite;
+        }
+        .project.active-project.confirm-project {
+            background:linear-gradient(180deg,color-mix(in srgb,var(--oneai-amber) 14%,transparent) 0%,color-mix(in srgb,currentColor 2.4%,transparent) 48px);
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .project.running-project,.project.confirm-project { animation:none; }
+        }
         .project-head,.task { display:flex; align-items:center; gap:6px; min-width:0 }
         .project-head { padding:2px 4px 2px 1px; border-radius:0; }
         .project-head:hover,.project-head:focus-within { background:var(--palette-hover,color-mix(in srgb,currentColor 5%,transparent)); }
@@ -258,7 +323,7 @@ const theme = `
         .tree-collapse { background:transparent; border-color:color-mix(in srgb,var(--oneai-line) 55%,transparent); opacity:.86; }
         .tree-collapse:hover { color:var(--palette-fg,inherit); opacity:1;
             background:color-mix(in srgb,currentColor 7%,transparent);
-            border-color:color-mix(in srgb,var(--oneai-line) 110%,transparent); }
+            border-color:var(--oneai-line); }
 
         .task-row { display:flex; gap:3px; align-items:center; border-radius:7px; padding-inline:1px 4px;
             border:1px solid transparent; position:relative; }
@@ -286,16 +351,16 @@ const theme = `
         .tiny-action:hover { color:var(--oneai-accent); background:var(--palette-control-hover,color-mix(in srgb,currentColor 10%,transparent)); }
 
         footer { border-top:1px solid var(--oneai-line); background:var(--palette-panel,transparent);
-            flex:none; padding:9px; display:flex; align-items:center; gap:7px }
-        footer button { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:34px;
-            border:1px solid var(--oneai-line); border-radius:9px; padding:0 8px; }
+            flex:none; padding:8px 9px; display:flex; align-items:center; gap:7px }
+        footer button { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:32px; min-height:32px;
+            border:1px solid var(--oneai-line); border-radius:8px; padding:0 8px; }
         .add-project { flex:1; font-size:var(--oneai-size-body); font-weight:600; color:var(--oneai-accent);
             background:var(--oneai-active); border-color:color-mix(in srgb,var(--oneai-accent) 36%,var(--oneai-line)); }
         .add-project:hover { background:color-mix(in srgb,var(--oneai-accent) 23%,var(--oneai-surface)); }
-        .folder-settings { flex:none; width:34px; padding:0; background:var(--palette-control,transparent); }
+        .folder-settings { flex:none; width:32px; padding:0; background:var(--palette-control,transparent); }
         .folder-error { padding:0 10px 5px; font-size:var(--oneai-size-caption) }
-        .rail footer { flex-direction:column; gap:5px; padding:6px 4px }
-        .rail footer button { width:34px; min-height:34px; padding:0; }
+        .rail footer { height:auto; flex-direction:column; gap:5px; padding:6px 4px }
+        .rail footer button { width:34px; height:34px; min-height:34px; border-radius:8px; padding:0; }
         .rail .tree { padding:6px 4px }
         .rail .project { border:0; background:transparent; border-radius:0; overflow:visible; margin-bottom:6px; }
         .rail .project-head { justify-content:center; padding:0; }
@@ -436,6 +501,7 @@ const theme = `
             background-image:linear-gradient(var(--oneai-surface),var(--oneai-surface));
             border:1px solid var(--palette-line-strong,var(--oneai-line)); border-radius:11px; box-shadow:0 14px 36px #0007; }
         .task-menu button { display:flex; align-items:center; width:100%; gap:9px; text-align:start; padding:6px 9px; border-radius:7px; }
+        .task-menu button i { width:16px; text-align:center; flex:none; }
         .task-menu .launch-row { display:flex; align-items:center; }
         .task-menu .account-launch { width:auto; flex:none; color:var(--oneai-accent); }
         .task-menu .menu-divider { margin-top:4px; border-top:1px solid var(--oneai-line); border-radius:0; padding-top:8px; }
@@ -479,19 +545,22 @@ const theme = `
     template: `
         <section class="panel" [class.rail]="small" [class.standalone]="standalone" [style.width.px]="small ? 48 : width">
             <header>
-                <div *ngIf="!small" class="workbench-brand">
-                    <span class="brand-logo" aria-hidden="true"><i class="fas fa-terminal"></i></span>
-                    <div class="brand-text">
-                        <div class="brand-title-row">
-                            <strong>{{ i18n.text('AI 工作台', 'AI Workbench') }}</strong>
-                            <span class="version">v{{ version }}</span>
-                        </div>
-                        <small class="ellipsis">{{ i18n.text('Windows 与 WSL 项目会话', 'Windows & WSL Project Sessions') }}</small>
+                <div class="fused-header">
+                    <button *ngIf="!standalone" type="button" class="sidebar-toggle" [attr.aria-expanded]="!small" [title]="small ? i18n.text('展开侧栏', 'Expand sidebar') : i18n.text('折叠侧栏', 'Collapse sidebar')" [attr.aria-label]="small ? i18n.text('展开侧栏', 'Expand sidebar') : i18n.text('折叠侧栏', 'Collapse sidebar')" (click)="workspace.collapsed = !small">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+                    </button>
+                    <div *ngIf="!small" class="fused-context">
+                        <ng-container *ngIf="activeHeaderProject as proj; else quietBrand">
+                            <span class="fused-project ellipsis" [title]="proj.name + ' · ' + environment(proj) + ' · ' + proj.directory">{{ proj.name }}</span>
+                            <span class="fused-branch" *ngIf="workspace.branches.get(proj.id) as branch" [title]="branchTitle(proj, branch)">
+                                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4v8M12 5c0 3-1 4.5-4 4.5H4"/><circle cx="4" cy="2.5" r="1.5"/><circle cx="4" cy="13.5" r="1.5"/><circle cx="12" cy="3.5" r="1.5"/></svg><span class="ellipsis">{{ branch }}</span><span *ngIf="hasProjectGitActivity(proj)" class="fused-dirty" aria-hidden="true">*</span>
+                            </span>
+                        </ng-container>
+                        <ng-template #quietBrand>
+                            <span class="fused-brand-quiet" [title]="i18n.text('AI 工作台', 'AI Workbench') + ' v' + version">OneAI</span>
+                        </ng-template>
                     </div>
                 </div>
-                <button *ngIf="!standalone" type="button" class="sidebar-toggle" [attr.aria-expanded]="!small" [title]="small ? i18n.text('展开侧栏', 'Expand sidebar') : i18n.text('折叠侧栏', 'Collapse sidebar')" [attr.aria-label]="small ? i18n.text('展开侧栏', 'Expand sidebar') : i18n.text('折叠侧栏', 'Collapse sidebar')" (click)="workspace.collapsed = !small">
-                    <i class="fas" [class.fa-angle-right]="small" [class.fa-angle-left]="!small" aria-hidden="true"></i>
-                </button>
             </header>
             <div *ngIf="!small && workspace.projects.length" class="tree-search-wrap">
                 <div class="tree-search-box">
@@ -503,7 +572,7 @@ const theme = `
             <div #treeWrap class="tree-wrap">
             <div #treeEl class="tree">
                 <p *ngIf="!small && !workspace.projects.length" class="message quiet">{{ i18n.text('添加项目后，可从目录启动 AI CLI。', 'Add a project folder to launch AI CLIs from its directory.') }}</p>
-                <section class="project" [class.active-project]="!small && isActiveProject(project)" [class.folded]="isProjectFolded(project, projectIndex)" *ngFor="let project of filteredProjects; let projectIndex = index; trackBy: byId" [attr.data-project-id]="project.id">
+                <section class="project" [class.active-project]="!small && isActiveProject(project)" [class.running-project]="!small && isRunningProject(project)" [class.confirm-project]="!small && isConfirmProject(project)" [class.folded]="isProjectFolded(project, projectIndex)" *ngFor="let project of filteredProjects; let projectIndex = index; trackBy: byId" [attr.data-project-id]="project.id">
                     <div class="project-head" (contextmenu)="openActions($event, project)">
                         <button type="button" *ngIf="!small" class="project-name" (click)="toggle(project, projectIndex)" (keydown.shift.f10)="openActions($event, project)"
                             aria-haspopup="true" [attr.aria-expanded]="!isProjectFolded(project, projectIndex)" [title]="project.name + ' · ' + environment(project) + ' · ' + project.directory">
@@ -773,23 +842,16 @@ const theme = `
                     <button type="button" [attr.data-cli]="item.executable" (click)="launchCliFromAction(item)"><img width="16" height="16" [src]="item.source" [class.codex-mark]="item.executable === 'codex'" alt="">{{ item.name }}</button>
                     <button *ngIf="item.executable === 'codex' && accountOptions.length" class="account-launch" type="button" [attr.aria-label]="i18n.text('选择 Codex 账号', 'Choose Codex account')" [title]="i18n.text('选择 Codex 账号', 'Choose Codex account')" (click)="openCustomFromAction()"><i class="fas fa-user" aria-hidden="true"></i></button>
                 </div>
-                <button *ngIf="actionProject" type="button" [class.menu-divider]="hasDetectedProjectClis || detecting || cliProbeFailed" (click)="searchProjectSessions()">
+                <button *ngIf="actionProject" type="button" data-cli="shell" [title]="actionProject.distro ? 'WSL · ' + actionProject.distro : 'PowerShell 7'" (click)="openProjectShellFromAction()">
+                    <i class="fas fa-terminal" aria-hidden="true"></i>{{ actionProject.distro ? 'WSL' : 'PowerShell 7' }}
+                </button>
+                <button *ngIf="actionProject" type="button" class="menu-divider"
+                    [title]="i18n.text('查找或刷新该项目历史会话与侧栏列表', 'Search or refresh project session history and sidebar list')"
+                    (click)="searchProjectSessions()">
                     <i class="fas fa-search" aria-hidden="true"></i>{{ i18n.text('查找历史会话…', 'Find Session History…') }}
-                </button>
-                <button *ngIf="actionProject" type="button" (click)="refreshProjectHistoryFromAction()">
-                    <i class="fas fa-sync-alt" aria-hidden="true"></i>{{ i18n.text('刷新历史会话', 'Refresh Session History') }}
-                </button>
-                <button *ngIf="actionProject" type="button" (click)="viewProjectUsageFromAction()">
-                    <i class="fas fa-chart-bar" aria-hidden="true"></i>{{ i18n.text('查看项目全部用量', 'View Project Usage') }}
-                </button>
-                <button *ngIf="actionProject" type="button" (click)="openProjectShellFromAction()">
-                    <i class="fas fa-terminal" aria-hidden="true"></i>{{ actionProject.distro ? i18n.text('打开 WSL 控制台', 'Open WSL Shell') : i18n.text('打开 PowerShell 7 控制台', 'Open PowerShell 7 Shell') }}
                 </button>
                 <button *ngIf="actionProject" type="button" (click)="openProjectFolderFromAction()">
                     <i class="fas fa-folder-open" aria-hidden="true"></i>{{ i18n.text('打开项目文件夹', 'Open Project Folder') }}
-                </button>
-                <button *ngIf="actionProject" type="button" (click)="togglePinFromAction()">
-                    <i class="fas fa-thumbtack" aria-hidden="true"></i>{{ workspace.isPinned(actionProject) ? i18n.text('取消置顶项目', 'Unpin Project') : i18n.text('置顶项目', 'Pin Project') }}
                 </button>
             </ng-container>
             <button *ngIf="actionSession" type="button" (click)="openSessionAction()"><i class="fas fa-play" aria-hidden="true"></i>{{ i18n.text('打开会话', 'Open Session') }}</button>
@@ -1296,12 +1358,6 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
         this.workspace.togglePin(project);
     }
 
-    togglePinFromAction(): void {
-        if (!this.actionProject) return;
-        this.workspace.togglePin(this.actionProject);
-        this.actionsMenu.nativeElement.hidePopover();
-    }
-
     groupsFor(project: Project, projectIndex = 1) {
         const today = new Date().setHours(0, 0, 0, 0);
         const query = this.treeQuery.trim().toLowerCase();
@@ -1322,7 +1378,7 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
         };
         for (const task of this.workspace.tasksFor(project)) groupFor(task.executable).tasks.push(task);
         for (const entry of this.workspace.recentFor(project) ?? []) groupFor(entry.cli?.executable ?? 'codex').history.push(entry);
-        const priority = ['working', 'waiting', 'error', 'failed', 'starting', 'ready', 'online', 'dormant'];
+        const priority = ['confirm', 'working', 'error', 'failed', 'starting', 'ready', 'online', 'dormant'];
         const visibleGroups = [...groups.values()].filter(group => !group.executable || this.workspace.isCliVisible(group.executable, project.distro));
         const prepared = visibleGroups.map(group => {
             const task = priority.map(status => group.tasks.find(item => statusDisplay(item) === status)).find(Boolean);
@@ -1400,7 +1456,7 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
     isLiveRow(task?: Task): boolean {
         if (!task) return false;
         const state = statusDisplay(task);
-        return state === 'working' || state === 'waiting' || state === 'starting' || state === 'running';
+        return state === 'confirm' || state === 'working' || state === 'starting' || state === 'running';
     }
 
     isRunningRow(task?: Task): boolean {
@@ -1421,8 +1477,23 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
         if (session) this.navigation.open(page, session);
     }
 
+    get activeHeaderProject(): Project | undefined {
+        return this.workspace.selected ? this.workspace.projectFor(this.workspace.selected) : undefined;
+    }
+
     isActiveProject(project: Project): boolean {
         return this.workspace.selected?.projectId === project.id;
+    }
+
+    isRunningProject(project: Project): boolean {
+        return this.workspace.tasksFor(project).some(task => {
+            const state = statusDisplay(task);
+            return state === 'working' || state === 'running';
+        });
+    }
+
+    isConfirmProject(project: Project): boolean {
+        return this.workspace.tasksFor(project).some(task => statusDisplay(task) === 'confirm');
     }
 
     gitStatusFor(project: Project): GitStatus | undefined {
@@ -1925,21 +1996,6 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
         this.navigation.open('search', undefined, project, cli);
     }
 
-    refreshProjectHistoryFromAction(): void {
-        const project = this.actionProject;
-        if (!project) return;
-        this.actionsMenu.nativeElement.hidePopover();
-        this.folderError = '';
-        void this.workspace.refreshProjectHistory(project);
-    }
-
-    viewProjectUsageFromAction(): void {
-        const project = this.actionProject;
-        if (!project) return;
-        this.actionsMenu.nativeElement.hidePopover();
-        this.navigation.open('usage', undefined, project);
-    }
-
     async openProjectShellFromAction(): Promise<void> {
         const project = this.actionProject;
         if (!project) return;
@@ -2172,58 +2228,58 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
     styles: [theme, `
         :host { display:block; flex:none; min-width:0; background:var(--oneai-surface) }
         .bar-wrap { container-type:inline-size; min-width:0 }
-        .bar { display:flex; align-items:center; padding:5px 12px; gap:8px; min-height:39px; border-bottom:1px solid var(--oneai-line); min-width:0 }
-        .icon { color:var(--oneai-accent) }
-        strong { font-weight:600 }
-        .session-title { flex:0 1 auto; min-width:0 }
-        .hint { flex:0 1 auto; min-width:0; margin-inline-start:auto; font-size:var(--oneai-size-meta) }
-        .cli-name { display:inline-flex; align-items:center; flex:none; }
-        .session-origin { display:inline-flex; align-items:center; gap:5px; padding:2px 7px; border-radius:6px;
-            border:1px solid var(--oneai-line); background:var(--palette-panel,color-mix(in srgb,currentColor 4%,transparent));
-            flex:none; min-width:0; font-size:var(--oneai-size-caption); white-space:nowrap; }
-        .origin-project { color:var(--palette-fg-muted,inherit); opacity:.88; max-width:11em; }
-        .origin-sep { opacity:.4; flex:none; }
+        .bar { display:flex; align-items:center; justify-content:space-between; padding:0 10px 0 12px; gap:8px; height:36px; min-height:36px;
+            box-sizing:border-box; border-bottom:1px solid var(--oneai-line); min-width:0 }
+        .status-left { display:flex; align-items:center; gap:8px; min-width:0; flex:1 1 auto; overflow:hidden; }
+        .sb-status-pill { display:inline-flex; align-items:center; gap:6px; height:22px; padding:0 9px; border-radius:999px; flex:none;
+            background:color-mix(in srgb,currentColor 11%,var(--oneai-surface));
+            border:1px solid color-mix(in srgb,currentColor 28%,var(--oneai-line));
+            font-size:var(--oneai-size-caption); font-weight:600; white-space:nowrap; }
+        .sb-status-pill img { width:13px; height:13px; flex:none; }
+        .sb-status-pill .sb-cli-label { color:var(--palette-fg,var(--theme-fg,#e5edf5)); }
+        .sb-status-pill .sb-dot-sep { color:var(--palette-fg,var(--theme-fg,#e5edf5)); opacity:.42; font-weight:400; }
+        .sb-status-pill .sb-state-text { font-weight:600; }
+        .sb-crumb { display:inline-flex; align-items:center; gap:5px; min-width:0; overflow:hidden;
+            font-size:var(--oneai-size-caption); color:var(--palette-fg-subtle,inherit); white-space:nowrap; }
+        .origin-project { color:var(--palette-fg-muted,inherit); opacity:.88; max-width:14em; }
+        .origin-sep { opacity:.38; flex:none; }
         .origin-runtime { flex:none; font-family:var(--oneai-mono-font,Consolas,monospace); font-size:var(--oneai-size-small); font-weight:600; }
         .origin-runtime.wsl { color:var(--oneai-accent); }
+        .hint { flex:0 1 auto; min-width:0; font-size:var(--oneai-size-caption) }
 
-        .metrics { margin-inline-start:auto; display:flex; gap:6px; align-items:center; flex:none;
-            font:var(--oneai-size-caption) var(--oneai-mono-font,Consolas,monospace); white-space:nowrap; }
-        .metric-pill { display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 9px; border-radius:7px; flex:none;
-            background:var(--palette-panel,color-mix(in srgb,currentColor 4%,transparent)); border:1px solid var(--oneai-line);
-            font-variant-numeric:tabular-nums; }
-        button.metric-pill { min-height:26px; }
-        button.metric-pill:hover { border-color:color-mix(in srgb,var(--oneai-accent) 52%,var(--oneai-line));
-            background:var(--palette-hover,color-mix(in srgb,currentColor 8%,transparent)); }
-        button.metric-pill.quota[aria-expanded="true"] { border-color:var(--oneai-accent);
-            background:var(--oneai-active); }
-        .pool-tag { font-size:9.5px; font-weight:700; padding:1.5px 4.5px; border-radius:4px; line-height:1.1;
+        .metrics { margin-inline-start:auto; display:flex; gap:2px; align-items:center; flex:none;
+            font:var(--oneai-size-caption) var(--oneai-mono-font,Consolas,monospace); font-variant-numeric:tabular-nums; white-space:nowrap; }
+        .sb-item { display:inline-flex; align-items:center; gap:5px; height:22px; min-height:22px; padding:0 6px; border-radius:5px;
+            flex:none; background:transparent; border:0; font-variant-numeric:tabular-nums; }
+        button.sb-item:hover { background:var(--palette-hover,color-mix(in srgb,currentColor 8%,transparent)); }
+        button.sb-item.quota[aria-expanded="true"] { background:var(--oneai-active); }
+        .sb-sep { width:1px; height:11px; background:var(--oneai-line); margin:0 3px; flex:none; }
+        .sb-inline-dot { opacity:.32; margin:0 2px; flex:none; }
+        .pool-tag { font-size:9.5px; font-weight:700; padding:1px 4px; border-radius:4px; line-height:1.1;
             color:var(--oneai-accent); background:color-mix(in srgb,var(--oneai-accent) 16%,transparent); }
-        .metric-label,.reset-in { color:inherit; opacity:.66; font-size:var(--oneai-size-small); }
-        .pill-sep { width:1px; height:13px; background:var(--oneai-line); flex:none; }
-        .metric-pill strong { font-weight:600; }
+        .metric-label,.reset-in { color:inherit; opacity:.62; font-size:var(--oneai-size-small); }
+        .sb-item strong { font-weight:600; }
         .token strong { color:var(--oneai-purple); }
         .context-val { color:var(--oneai-accent); }
         .context-val.warn { color:var(--oneai-amber); }
         .context-val.danger { color:var(--oneai-red); }
-        .model { max-width:132px; }
-        .effort-chip { font-size:10px; font-weight:600; padding:1.5px 5px; border-radius:4px; line-height:1.15;
-            background:color-mix(in srgb,var(--oneai-amber) 14%,transparent); color:var(--oneai-amber); flex:none; }
-        .mini-bar { width:30px; height:6px; border-radius:99px; background:color-mix(in srgb,currentColor 7%,transparent);
+        .model { max-width:136px; }
+        .effort-chip { font-size:10px; font-weight:600; padding:0 4.5px; border-radius:4px; line-height:16px;
+            background:color-mix(in srgb,var(--oneai-amber) 13%,transparent); color:var(--oneai-amber); flex:none; }
+        .mini-bar { width:28px; height:5px; border-radius:99px; background:color-mix(in srgb,currentColor 7%,transparent);
             border:1px solid color-mix(in srgb,currentColor 22%,transparent); overflow:hidden; flex:none; box-sizing:border-box; display:inline-flex; }
         .mini-bar-fill { display:block; height:100%; border-radius:99px; background:var(--oneai-accent); transition:width .24s ease,background-color .2s ease; }
         .mini-bar-fill.safe { background:var(--oneai-green); }
         .mini-bar-fill.starting,.mini-bar-fill.warn { background:var(--oneai-amber); }
         .mini-bar-fill.failed,.mini-bar-fill.danger { background:var(--oneai-red); }
         .mini-bar-fill.quiet { background:var(--palette-fg-faint,currentColor); opacity:.45; }
-        .metric-actions { display:inline-flex; align-items:center; gap:3px; margin-inline-start:2px; padding-inline-start:6px; border-inline-start:1px solid var(--oneai-line); }
-        .metrics .action-btn { position:relative; width:26px; height:26px; min-height:26px; padding:0; border-radius:7px; color:var(--oneai-accent);
-            display:grid; place-items:center; }
-        .action-count-badge { position:absolute; top:-4px; right:-4px; min-width:15px; height:14px; padding:0 3.5px;
-            border-radius:999px; background:var(--palette-elevated,var(--oneai-surface)); color:var(--palette-fg,inherit);
-            border:1px solid var(--palette-line-strong,var(--oneai-line));
-            box-shadow:0 0 0 1.5px var(--oneai-surface);
-            font:700 9.5px/12px var(--oneai-mono-font,Consolas,monospace); text-align:center;
-            font-variant-numeric:tabular-nums; pointer-events:none; box-sizing:border-box; }
+        .metric-actions { display:inline-flex; align-items:center; gap:2px; margin-inline-start:3px; padding-inline-start:6px; border-inline-start:1px solid var(--oneai-line); }
+        .metrics .action-btn { display:inline-flex; align-items:center; justify-content:center; gap:4px; height:22px; min-height:22px;
+            min-width:24px; padding:0 5px; border-radius:5px; color:var(--palette-fg-subtle,inherit); font-size:var(--oneai-size-caption); }
+        .metrics .action-btn:hover:not(:disabled) { color:var(--oneai-accent); background:var(--oneai-active); }
+        .action-count-inline { font:700 var(--oneai-size-small)/1 var(--oneai-mono-font,Consolas,monospace); font-variant-numeric:tabular-nums;
+            color:var(--palette-fg-muted,inherit); }
+        .metrics .action-btn:hover .action-count-inline { color:var(--oneai-accent); }
 
         /* 顶部额度与上下文摘要悬浮小弹窗 */
         .quota-popover { position:fixed; z-index:110; width:min(440px,calc(100vw - 24px)); border-radius:12px;
@@ -2296,73 +2352,91 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
         @keyframes qp-spin { from { transform:rotate(0deg); } to { transform:rotate(360deg); } }
         .qp-spinning { animation:qp-spin .85s linear infinite; }
 
-        @container (max-width:74em) { .origin-project,.origin-sep { display:none } }
-        @container (max-width:66em) { .metrics .reset-in { display:none } }
-        @container (max-width:50em) { .metrics .model-group, .session-origin { display:none } }
-        @container (max-width:36em) { .metrics { gap:4px } .metrics .token { display:none } .bar { gap:5px; padding-inline:6px } }
-        @container (max-width:28em) { .bar,.metrics { flex-wrap:wrap } .metrics .aux { display:none } }
+        @container (max-width:74em) { .metrics .reset-in { display:none } }
+        @container (max-width:58em) { .sb-crumb { display:none } }
+        @container (max-width:46em) { .metrics .model-group, .metrics .sep-model { display:none } }
+        @container (max-width:34em) { .metrics .token, .metrics .sep-token { display:none } .bar { gap:5px; padding-inline:8px } }
+        @container (max-width:26em) { .metrics .aux { display:none } }
     `],
     template: `
-        <div class="bar-wrap" *ngIf="workspace.selected as task"><div class="bar" [attr.aria-label]="i18n.text('任务状态栏', 'Task status bar')">
-            <span *ngIf="cliBrand(task.executable) as cli; else terminal" class="cli-name" [title]="cli.name"><img width="16" height="16" [src]="cli.source" [alt]="cli.name"></span>
-            <ng-template #terminal><i class="icon fas fa-terminal" aria-hidden="true"></i></ng-template>
-            <strong class="session-title ellipsis" [title]="task.name">{{ task.name }}</strong>
-            <span class="status-badge" [ngClass]="statusDisplay(task)">
-                <span *ngIf="isRunningTask(task); else statusStaticDot" class="state-spinner" [ngClass]="statusDisplay(task)" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
-                <ng-template #statusStaticDot><span class="dot" [ngClass]="statusDisplay(task)" aria-hidden="true"></span></ng-template>{{ taskStatusLabel(task) }}
-            </span>
-            <span class="session-origin" *ngIf="workspace.projectFor(task) as project" [title]="(task.directory || project.directory) + ' · ' + environment(project)">
-                <span class="origin-project ellipsis">{{ project.name }}</span>
-                <span class="origin-sep">/</span>
-                <span class="origin-runtime" [class.wsl]="project.distro">{{ project.distro ? (hasMultipleDistros ? 'WSL · ' + project.distro : 'WSL') : 'PS7' }}</span>
-            </span>
-            <span class="hint error ellipsis" *ngIf="task.error" [title]="task.error">{{ task.error }}</span>
-            <div *ngIf="hasAnyMetric(task) || hasMetricActions(task)" class="metrics" aria-label="Session metrics">
-                <button *ngIf="hasTokens(task)" type="button" class="metric-pill token" [title]="i18n.text('会话累计 Token · 点击查看用量统计', 'Session Tokens · Click to view usage')" (click)="navigation.open('usage', task)">
-                    <span class="metric-label">Tok</span><strong>{{ tokens(task) }}</strong>
-                </button>
-                <button *ngIf="hasQuota(task)" type="button" class="metric-pill quota"
-                    [attr.aria-expanded]="quotaOpen" [title]="quotaButtonTitle(task)"
-                    (click)="toggleQuotaPopover($event, task)">
-                    <span *ngIf="quotaPoolBadge(task.detail?.quota) as poolTag" class="pool-tag">{{ poolTag }}</span>
-                    <ng-container *ngIf="hasQuotaWindow(task.detail?.quota, 'fiveHour')">
-                        <span class="metric-label">5h</span>
-                        <span class="mini-bar" aria-hidden="true"><span class="mini-bar-fill" [ngClass]="tone(task.detail?.quota,'fiveHour')" [style.width.%]="usedPercentNum(task.detail?.quota,'fiveHour')"></span></span>
-                        <strong [class]="tone(task.detail?.quota,'fiveHour')">{{ usedPercentage(task.detail?.quota,'fiveHour') }}</strong>
-                        <span class="reset-in" *ngIf="compactResetIn(task.detail?.quota,'fiveHour', task.refreshing) as reset">{{ reset }}</span>
-                    </ng-container>
-                    <span *ngIf="hasQuotaWindow(task.detail?.quota, 'fiveHour') && hasQuotaWindow(task.detail?.quota, 'weekly')" class="pill-sep" aria-hidden="true"></span>
-                    <ng-container *ngIf="hasQuotaWindow(task.detail?.quota, 'weekly')">
-                        <span class="metric-label">7d</span>
-                        <span class="mini-bar" aria-hidden="true"><span class="mini-bar-fill" [ngClass]="tone(task.detail?.quota,'weekly')" [style.width.%]="usedPercentNum(task.detail?.quota,'weekly')"></span></span>
-                        <strong [class]="tone(task.detail?.quota,'weekly')">{{ usedPercentage(task.detail?.quota,'weekly') }}</strong>
-                        <span class="reset-in" *ngIf="compactResetIn(task.detail?.quota,'weekly', task.refreshing) as reset">{{ reset }}</span>
-                    </ng-container>
-                </button>
-                <span *ngIf="hasModel(task) || hasContext(task)" class="metric-pill model-group" [title]="contextTitle(task)">
-                    <ng-container *ngIf="hasModel(task)">
-                        <strong class="model ellipsis" [title]="task.detail?.model">{{ task.detail?.model }}</strong>
+        <div class="bar-wrap"><div class="bar" [attr.aria-label]="i18n.text('任务状态栏', 'Task status bar')">
+            <ng-container *ngIf="workspace.selected as task; else nativeShellBar">
+                <div class="status-left">
+                    <span class="sb-status-pill" [ngClass]="statusDisplay(task)" [title]="(cliBrand(task.executable)?.name || task.executable) + ' · ' + taskStatusLabel(task) + ' · ' + task.name">
+                        <span *ngIf="isRunningTask(task); else statusStaticDot" class="state-spinner" [ngClass]="statusDisplay(task)" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                        <ng-template #statusStaticDot><span class="dot" [ngClass]="statusDisplay(task)" aria-hidden="true"></span></ng-template>
+                        <img *ngIf="cliBrand(task.executable) as cli" width="13" height="13" [src]="cli.source" [alt]="cli.name">
+                        <span class="sb-cli-label">{{ cliBrand(task.executable)?.name || task.executable }}</span>
+                        <span class="sb-dot-sep" aria-hidden="true">·</span>
+                        <span class="sb-state-text">{{ taskStatusLabel(task) }}</span>
+                    </span>
+                    <span class="sb-crumb" *ngIf="workspace.projectFor(task) as project" [title]="(task.directory || project.directory) + ' · ' + environment(project)">
+                        <span class="origin-project ellipsis">{{ project.name }}</span>
+                        <span class="origin-sep">/</span>
+                        <span class="origin-runtime" [class.wsl]="project.distro">{{ project.distro ? (hasMultipleDistros ? 'WSL · ' + project.distro : 'WSL') : 'PS7' }}</span>
+                    </span>
+                    <span class="hint error ellipsis" *ngIf="task.error" [title]="task.error">{{ task.error }}</span>
+                </div>
+                <div *ngIf="hasAnyMetric(task) || hasMetricActions(task)" class="metrics" aria-label="Session metrics">
+                    <button *ngIf="hasTokens(task)" type="button" class="sb-item token" [title]="i18n.text('会话累计 Token · 点击查看用量统计', 'Session Tokens · Click to view usage')" (click)="navigation.open('usage', task)">
+                        <span class="metric-label">Tok</span><strong>{{ tokens(task) }}</strong>
+                    </button>
+                    <span *ngIf="hasTokens(task) && (hasQuota(task) || hasModel(task) || hasContext(task))" class="sb-sep sep-token" aria-hidden="true"></span>
+                    <button *ngIf="hasQuota(task)" type="button" class="sb-item quota"
+                        [attr.aria-expanded]="quotaOpen" [title]="quotaButtonTitle(task)"
+                        (click)="toggleQuotaPopover($event, task)">
+                        <span *ngIf="quotaPoolBadge(task.detail?.quota) as poolTag" class="pool-tag">{{ poolTag }}</span>
+                        <ng-container *ngIf="hasQuotaWindow(task.detail?.quota, 'fiveHour')">
+                            <span class="metric-label">5h</span>
+                            <span class="mini-bar" aria-hidden="true"><span class="mini-bar-fill" [ngClass]="tone(task.detail?.quota,'fiveHour')" [style.width.%]="usedPercentNum(task.detail?.quota,'fiveHour')"></span></span>
+                            <strong [class]="tone(task.detail?.quota,'fiveHour')">{{ usedPercentage(task.detail?.quota,'fiveHour') }}</strong>
+                            <span class="reset-in" *ngIf="compactResetIn(task.detail?.quota,'fiveHour', task.refreshing) as reset">{{ reset }}</span>
+                        </ng-container>
+                        <span *ngIf="hasQuotaWindow(task.detail?.quota, 'fiveHour') && hasQuotaWindow(task.detail?.quota, 'weekly')" class="sb-inline-dot" aria-hidden="true">·</span>
+                        <ng-container *ngIf="hasQuotaWindow(task.detail?.quota, 'weekly')">
+                            <span class="metric-label">7d</span>
+                            <span class="mini-bar" aria-hidden="true"><span class="mini-bar-fill" [ngClass]="tone(task.detail?.quota,'weekly')" [style.width.%]="usedPercentNum(task.detail?.quota,'weekly')"></span></span>
+                            <strong [class]="tone(task.detail?.quota,'weekly')">{{ usedPercentage(task.detail?.quota,'weekly') }}</strong>
+                            <span class="reset-in" *ngIf="compactResetIn(task.detail?.quota,'weekly', task.refreshing) as reset">{{ reset }}</span>
+                        </ng-container>
+                    </button>
+                    <span *ngIf="hasQuota(task) && (hasModel(task) || hasContext(task))" class="sb-sep sep-model" aria-hidden="true"></span>
+                    <span *ngIf="hasModel(task)" class="sb-item model-group" [title]="task.detail?.model + (task.detail?.effort ? ' · ' + task.detail?.effort : '')">
+                        <strong class="model ellipsis">{{ task.detail?.model }}</strong>
                         <span *ngIf="task.detail?.effort" class="effort-chip" title="Reasoning effort">{{ task.detail?.effort }}</span>
-                    </ng-container>
-                    <span *ngIf="hasModel(task) && hasContext(task)" class="pill-sep" aria-hidden="true"></span>
-                    <ng-container *ngIf="hasContext(task)">
+                    </span>
+                    <span *ngIf="hasModel(task) && hasContext(task)" class="sb-sep sep-model" aria-hidden="true"></span>
+                    <span *ngIf="hasContext(task)" class="sb-item" [title]="contextTitle(task)">
                         <span class="metric-label">Ctx</span>
                         <span *ngIf="contextPercent(task) !== undefined" class="mini-bar" aria-hidden="true">
                             <span class="mini-bar-fill" [ngClass]="contextTone(task)" [style.width.%]="contextPercent(task)"></span>
                         </span>
                         <strong class="context-val" [ngClass]="contextTone(task)">{{ contextUsage(task) }}</strong>
-                    </ng-container>
-                </span>
-                <span class="metric-actions" *ngIf="hasMetricActions(task)">
-                    <button *ngIf="task.codex" type="button" class="action-btn" [disabled]="task.refreshing" [title]="task.refreshMessage || i18n.text('刷新账号额度', 'Refresh quota')" [attr.aria-label]="i18n.text('刷新账号额度', 'Refresh quota')" (click)="workspace.refreshQuota(task)"><i class="fas fa-sync-alt" [class.qp-spinning]="task.refreshing" aria-hidden="true"></i></button>
-                    <button *ngIf="supportsUsage(task)" type="button" class="action-btn aux" [title]="i18n.text('项目用量统计', 'Project usage analytics')" [attr.aria-label]="i18n.text('打开项目用量统计', 'Open project usage analytics')" (click)="navigation.open('usage', undefined, workspace.projectFor(task))"><i class="fas fa-chart-bar" aria-hidden="true"></i></button>
-                    <button type="button" class="action-btn aux history-btn" [title]="promptHistoryTitle(task)" [attr.aria-label]="promptHistoryTitle(task)" (click)="navigation.open('history', task)"><i class="fas fa-history" aria-hidden="true"></i><span *ngIf="promptCount(task) as count" class="action-count-badge">{{ count > 99 ? '99+' : count }}</span></button>
-                </span>
-            </div>
+                    </span>
+                    <span class="metric-actions" *ngIf="hasMetricActions(task)">
+                        <button *ngIf="task.codex" type="button" class="action-btn" [disabled]="task.refreshing" [title]="task.refreshMessage || i18n.text('刷新账号额度', 'Refresh quota')" [attr.aria-label]="i18n.text('刷新账号额度', 'Refresh quota')" (click)="workspace.refreshQuota(task)"><i class="fas fa-sync-alt" [class.qp-spinning]="task.refreshing" aria-hidden="true"></i></button>
+                        <button *ngIf="supportsUsage(task)" type="button" class="action-btn aux" [title]="i18n.text('项目用量统计', 'Project usage analytics')" [attr.aria-label]="i18n.text('打开项目用量统计', 'Open project usage analytics')" (click)="navigation.open('usage', undefined, workspace.projectFor(task))"><i class="fas fa-chart-bar" aria-hidden="true"></i></button>
+                        <button type="button" class="action-btn aux history-btn" [title]="promptHistoryTitle(task)" [attr.aria-label]="promptHistoryTitle(task)" (click)="navigation.open('history', task)"><i class="fas fa-history" aria-hidden="true"></i><span *ngIf="promptCount(task) as count" class="action-count-inline">{{ count > 99 ? '99+' : count }}</span></button>
+                    </span>
+                </div>
+            </ng-container>
+            <ng-template #nativeShellBar>
+                <div class="status-left">
+                    <span class="sb-status-pill ready">
+                        <span class="dot ready" aria-hidden="true"></span>
+                        <span class="sb-cli-label">Terminal</span>
+                        <span class="sb-dot-sep" aria-hidden="true">·</span>
+                        <span class="sb-state-text">Ready</span>
+                    </span>
+                    <span class="sb-crumb" *ngIf="activeNativeTabName as nativeName">
+                        <span class="origin-project ellipsis">{{ nativeName }}</span>
+                    </span>
+                </div>
+            </ng-template>
         </div></div>
         <div *ngIf="quotaOpen && workspace.selected as task" class="quota-popover" role="dialog"
             [attr.aria-label]="i18n.text('额度与用量摘要', 'Quota and Usage Summary')"
-            [style.left.px]="quotaLeft" [style.top.px]="quotaTop" (click)="$event.stopPropagation()">
+            [style.left.px]="quotaLeft" [style.top.px]="quotaTop ?? null" [style.bottom.px]="quotaBottom ?? null" (click)="$event.stopPropagation()">
             <div class="qp-head">
                 <div class="qp-title">
                     <img *ngIf="cliBrand(task.executable) as cli" width="15" height="15" [src]="cli.source" [alt]="cli.name">
@@ -2522,6 +2596,12 @@ export class StatusComponent implements OnInit, OnDestroy {
     }
     readonly cliBrand = cliBrand;
     readonly environment = environment;
+    get activeNativeTabName(): string {
+        const active = this.workspace.app.activeTab;
+        const focused = active?.getFocusedTab?.() ?? active;
+        return focused?.profile?.name || '';
+    }
+
     get hasMultipleDistros(): boolean {
         return new Set(this.workspace.projects.map(item => item.distro).filter(Boolean)).size > 1;
     }
@@ -2531,7 +2611,8 @@ export class StatusComponent implements OnInit, OnDestroy {
     private onVisibility?: () => void;
     quotaOpen = false;
     quotaLeft = 12;
-    quotaTop = 44;
+    quotaTop?: number = 44;
+    quotaBottom?: number;
     readonly byPoolId = (_: number, pool: QuotaPool) => pool.id;
 
     constructor(
@@ -2595,7 +2676,14 @@ export class StatusComponent implements OnInit, OnDestroy {
         this.quotaLeft = rect
             ? Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12))
             : Math.max(12, window.innerWidth - width - 12);
-        this.quotaTop = rect ? Math.min(rect.bottom + 6, window.innerHeight - 120) : 44;
+        const openUp = Boolean(rect && rect.top > window.innerHeight - rect.bottom);
+        if (openUp && rect) {
+            this.quotaTop = undefined;
+            this.quotaBottom = Math.max(12, Math.round(window.innerHeight - rect.top + 8));
+        } else {
+            this.quotaBottom = undefined;
+            this.quotaTop = rect ? Math.min(rect.bottom + 6, window.innerHeight - 120) : 44;
+        }
         this.quotaOpen = true;
         if (this.canRefreshQuota(task) && (this.isAnyWindowStale(task.detail?.quota) || (task.codex && !task.detail?.quota?.account?.email))) {
             void this.workspace.refreshQuota(task);

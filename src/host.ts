@@ -35,7 +35,6 @@ export interface Tab {
     frontendIsReady?: boolean;
     savedState?: unknown;
     getRecoveryToken?(options?: { includeState?: boolean }): Promise<Record<string, unknown> | null>;
-    paste?(): Promise<void>;
     sendInput?(data: string): void;
     getAllTabs?(): Tab[];
     getFocusedTab?(): Tab | null;
@@ -57,6 +56,13 @@ export interface TerminalScreen {
     readonly element?: HTMLElement;
     readonly options?: {
         linkHandler?: TerminalLinkHandler | null;
+        theme?: {
+            background?: string;
+            foreground?: string;
+            cursor?: string;
+            selectionBackground?: string;
+            [key: string]: unknown;
+        };
     };
     readonly buffer: {
         readonly active: {
@@ -97,8 +103,15 @@ interface Profiles {
 
 interface Platform {
     pickDirectory(): Promise<string | null>;
-    readClipboard?(): string;
     setClipboard(content: { text: string }): void;
+    showMessageBox(options: {
+        type: 'warning' | 'error';
+        message: string;
+        detail?: string;
+        buttons: string[];
+        defaultId?: number;
+        cancelId?: number;
+    }): Promise<{ response: number }>;
     listFonts(): Promise<string[]>;
     openPath?(path: string): void;
     showItemInFolder?(path: string): void;
@@ -109,7 +122,16 @@ export interface HostConfig {
     store: {
         hotkeys: Record<string, unknown>;
         clickableLinks?: { modifier?: string | null };
-        terminal: { fontFamily: string; fontSize: number; linePadding: number; cursor: string; cursorBlink: boolean; showTabProfileIcon: boolean; hideTabIndex?: boolean };
+        terminal: {
+            fontFamily: string;
+            fontSize: number;
+            linePadding: number;
+            cursor: string;
+            cursorBlink: boolean;
+            showTabProfileIcon: boolean;
+            hideTabIndex?: boolean;
+            colorScheme?: { background?: string; foreground?: string; cursor?: string; selection?: string };
+        };
     };
     save(): Promise<void>;
 }

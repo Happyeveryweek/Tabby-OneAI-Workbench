@@ -52,19 +52,19 @@ export function withinProject(cwd: string, root: string, distro?: string): boole
     return Boolean(relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
 }
 
-export type CodexActivity = 'ready' | 'working' | 'waiting' | 'error';
+export type CodexActivity = 'ready' | 'working' | 'confirm' | 'error';
 
 export function codexTerminalTitle(text: string): { id?: string; activity?: CodexActivity } {
     const value = text.trim();
     const id = value.match(/(?:^|[|·]\s*)([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{4,12})(?:…|\.\.\.)?(?=\s|$)/i)?.[1].toLowerCase();
     if (/^(?:●\s*)?\[[ !.]+\]\s+(?:Action|Approval|Input|Confirmation)\s+Required\b/i.test(value)
-        || /\b(?:Action Required|Approval Required|Waiting for approval|Waiting for confirmation)\b/i.test(value)) {
-        return { id, activity: 'waiting' };
+        || /\b(?:Action Required|Approval Required|Input Required|Confirmation Required|Waiting for (?:approval|confirmation|input|answers?))\b/i.test(value)) {
+        return { id, activity: 'confirm' };
     }
     const state = value.match(/(?:^|\s)(Ready|Working|Thinking|Waiting|Error|Failed)(?=\s|$)/i)?.[1].toLowerCase();
-    const activity = state === 'ready' ? 'ready' : state === 'waiting' ? 'waiting'
+    const activity = state === 'ready' ? 'ready'
         : state === 'error' || state === 'failed' ? 'error'
-        : state === 'working' || state === 'thinking' ? 'working' : undefined;
+        : state === 'working' || state === 'thinking' || state === 'waiting' ? 'working' : undefined;
     return { id, activity };
 }
 

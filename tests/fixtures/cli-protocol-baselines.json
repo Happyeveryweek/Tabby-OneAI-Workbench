@@ -1,0 +1,705 @@
+{
+  "version": 1,
+  "clis": ["codex", "agy", "claude", "kimi", "grok", "copilot", "opencode", "pi"],
+  "screenBaselines": [
+    {
+      "id": "codex-idle-basic",
+      "cli": "codex",
+      "lines": [
+        "Worked for 18s • 13:10",
+        "",
+        "> Ask Codex to do anything",
+        "",
+        "GPT-6.2-Sol high · /home/Project/KnowVideo · main · Context 32% used · Ready",
+        "← for agents · ? for shortcuts"
+      ],
+      "expect": {
+        "interrupt": false,
+        "idle": true,
+        "confirm": false,
+        "auth": false,
+        "abort": false,
+        "codexError": false,
+        "footerTasks": false
+      }
+    },
+    {
+      "id": "codex-idle-with-background-terminal-running",
+      "cli": "codex",
+      "lines": [
+        "• 主人，制作和真机试跑已经结束。",
+        "Worked for 10s • 13:18",
+        "",
+        "1 background terminal running · /ps to view · /stop to close",
+        "",
+        "> Ask Codex to do anything",
+        "",
+        "GPT-6.2-Sol high · /home/Project/KnowVideo · main · Context 44% used · weekly 85% left · Ready · 5h 25% left",
+        "← for agents · ? for shortcuts"
+      ],
+      "expect": {
+        "interrupt": false,
+        "idle": true,
+        "confirm": false,
+        "auth": false,
+        "abort": false,
+        "codexError": false,
+        "footerTasks": false
+      }
+    },
+    {
+      "id": "codex-working-waiting-background-terminal",
+      "cli": "codex",
+      "lines": [
+        "• Waiting for background terminal",
+        "1 background terminal running · /ps to view · /stop to close",
+        "> Ask Codex to do anything"
+      ],
+      "expect": {
+        "interrupt": true,
+        "idle": false,
+        "confirm": false,
+        "auth": false
+      }
+    },
+    {
+      "id": "codex-working-esc-interrupt",
+      "cli": "codex",
+      "lines": [
+        "• Working (12s • esc to interrupt)",
+        "1 background terminal running · /ps to view · /stop to close",
+        "> Ask Codex to do anything"
+      ],
+      "expect": {
+        "interrupt": true,
+        "idle": false,
+        "confirm": false,
+        "auth": false
+      }
+    },
+    {
+      "id": "codex-working-queued-prompt",
+      "cli": "codex",
+      "lines": [
+        "Press up to edit queued messages",
+        "> Ask Codex to do anything"
+      ],
+      "expect": {
+        "interrupt": true,
+        "idle": false
+      }
+    },
+    {
+      "id": "codex-working-braille-spinner",
+      "cli": "codex",
+      "lines": [
+        "⠋ Running tests...",
+        "> Ask Codex to do anything"
+      ],
+      "expect": {
+        "interrupt": true,
+        "idle": false
+      }
+    },
+    {
+      "id": "codex-confirm-approval",
+      "cli": "codex",
+      "lines": [
+        "Would you like to run the following command?",
+        "  npm test",
+        "1. Yes, proceed",
+        "2. No, cancel",
+        "Enter to confirm · Esc to cancel"
+      ],
+      "expect": {
+        "confirm": true,
+        "interrupt": false,
+        "auth": false
+      }
+    },
+    {
+      "id": "codex-auth-login",
+      "cli": "codex",
+      "lines": [
+        "Sign in with ChatGPT",
+        "Press Enter to sign in with your browser",
+        "Esc to cancel"
+      ],
+      "expect": {
+        "auth": true
+      }
+    },
+    {
+      "id": "codex-idle-with-error",
+      "cli": "codex",
+      "lines": [
+        "Error: Rate limit exceeded",
+        "",
+        "> Ask Codex to do anything",
+        "GPT-6.2-Sol high · Ready"
+      ],
+      "expect": {
+        "interrupt": false,
+        "idle": true,
+        "abort": false,
+        "codexError": true
+      }
+    },
+    {
+      "id": "codex-idle-after-abort",
+      "cli": "codex",
+      "lines": [
+        "Request interrupted by user",
+        "",
+        "> Ask Codex to do anything",
+        "GPT-6.2-Sol high · Ready"
+      ],
+      "expect": {
+        "interrupt": false,
+        "idle": true,
+        "abort": true,
+        "codexError": false
+      }
+    },
+    {
+      "id": "codex-ctrl-c-interrupted-with-bg-terminals",
+      "cli": "codex",
+      "lines": [
+        "• Waiting",
+        "",
+        "• Waited",
+        "",
+        "• Waiting",
+        "",
+        "■ Conversation interrupted - use /feedback if something went wrong",
+        "",
+        "2 background terminals running · /ps to view · /stop to close",
+        "",
+        "",
+        "› Ask Codex to do anything",
+        "",
+        "GPT-6.2-Sol high · /home/Project/KnowVideo · main · Context 50% used · weekly 74% left · Ready · 5h 35% left · 制作 LumiDesk V2 横屏纯...",
+        "← for agents · ? for shortcuts                                           ⚠ 2 warnings · f2 to ..."
+      ],
+      "expect": {
+        "interrupt": false,
+        "idle": true,
+        "confirm": false,
+        "auth": false,
+        "abort": true,
+        "codexError": false,
+        "footerTasks": false
+      }
+    },
+    {
+      "id": "codex-idle-with-draft-text-ready-footer",
+      "cli": "codex",
+      "lines": [
+        "■ Conversation interrupted - use /feedback if something went wrong",
+        "2 background terminals running · /ps to view · /stop to close",
+        "› 继续检查下一段字幕",
+        "GPT-6.2-Sol high · /home/Project/KnowVideo · main · Context 50% used · weekly 74% left · Ready · 5h 35% left",
+        "← for agents · ? for shortcuts"
+      ],
+      "expect": {
+        "interrupt": false,
+        "idle": true,
+        "abort": true,
+        "codexError": false
+      }
+    },
+    {
+      "id": "agy-idle-bordered-editor",
+      "cli": "agy",
+      "lines": [
+        "Done updating the component.",
+        "────────────────────────────────",
+        "> ",
+        "────────────────────────────────",
+        "gemini-4-neon · ? for shortcuts"
+      ],
+      "expect": {
+        "activity": "ready",
+        "confirm": false,
+        "auth": false,
+        "footerTasks": false
+      }
+    },
+    {
+      "id": "agy-working-border-thinking",
+      "cli": "agy",
+      "lines": [
+        "──────────────── ⠋ Thinking",
+        "> ",
+        "────────────────────────────────",
+        "gemini-4-neon · ? for shortcuts"
+      ],
+      "expect": {
+        "activity": "working"
+      }
+    },
+    {
+      "id": "agy-working-footer-subagents",
+      "cli": "agy",
+      "lines": [
+        "────────────────────────────────",
+        "> ",
+        "────────────────────────────────",
+        "2 subagents · /subagents · ? for shortcuts"
+      ],
+      "expect": {
+        "activity": "working",
+        "footerTasks": true
+      }
+    },
+    {
+      "id": "agy-confirm-permission",
+      "cli": "agy",
+      "lines": [
+        "Permission required",
+        "Do you want to run this command?",
+        "1. Allow once",
+        "2. Reject",
+        "Enter to confirm · Esc to cancel"
+      ],
+      "expect": {
+        "activity": "confirm",
+        "confirm": true
+      }
+    },
+    {
+      "id": "agy-auth-login-with-esc-cancel",
+      "cli": "agy",
+      "lines": [
+        "Sign in with Google",
+        "Opening URL in your browser to complete sign-in",
+        "Esc to cancel"
+      ],
+      "expect": {
+        "activity": "confirm",
+        "auth": true
+      }
+    },
+    {
+      "id": "claude-idle-borderless",
+      "cli": "claude",
+      "lines": [
+        "Updated src/app.ts successfully.",
+        "> ",
+        "accept-edits · ? for shortcuts"
+      ],
+      "expect": {
+        "activity": "ready",
+        "confirm": false,
+        "footerTasks": false
+      }
+    },
+    {
+      "id": "claude-working-esc-interrupt",
+      "cli": "claude",
+      "lines": [
+        "⠋ Reading files... (esc to interrupt)",
+        "> ",
+        "accept-edits · ? for shortcuts"
+      ],
+      "expect": {
+        "activity": "working",
+        "interrupt": true
+      }
+    },
+    {
+      "id": "claude-working-footer-background-tasks",
+      "cli": "claude",
+      "lines": [
+        "> ",
+        "1 background task · /tasks · ? for shortcuts"
+      ],
+      "expect": {
+        "activity": "working",
+        "footerTasks": true
+      }
+    },
+    {
+      "id": "claude-confirm-tool-approval",
+      "cli": "claude",
+      "lines": [
+        "Do you want to proceed?",
+        "1. Yes",
+        "2. No",
+        "Esc to cancel"
+      ],
+      "expect": {
+        "activity": "confirm",
+        "confirm": true
+      }
+    },
+    {
+      "id": "claude-idle-api-error",
+      "cli": "claude",
+      "lines": [
+        "API Error: Overloaded",
+        "────────────────────────────────",
+        "> ",
+        "────────────────────────────────"
+      ],
+      "expect": {
+        "activity": "error"
+      }
+    },
+    {
+      "id": "kimi-idle-bordered",
+      "cli": "kimi",
+      "lines": [
+        "Task completed.",
+        "────────────────────────────────",
+        "> ",
+        "────────────────────────────────",
+        "kimi-k2 · ? for shortcuts"
+      ],
+      "expect": {
+        "activity": "ready"
+      }
+    },
+    {
+      "id": "kimi-working-ctrl-c-interrupt",
+      "cli": "kimi",
+      "lines": [
+        "Thinking... (ctrl+c to interrupt)",
+        "────────────────────────────────",
+        "> ",
+        "────────────────────────────────"
+      ],
+      "expect": {
+        "activity": "working",
+        "interrupt": true
+      }
+    },
+    {
+      "id": "kimi-confirm-action",
+      "cli": "kimi",
+      "lines": [
+        "Action required",
+        "1. Allow once",
+        "2. Reject",
+        "Esc to reject"
+      ],
+      "expect": {
+        "activity": "confirm",
+        "confirm": true
+      }
+    },
+    {
+      "id": "grok-idle-dashboard",
+      "cli": "grok",
+      "lines": [
+        "All checks passed.",
+        "Worked for 8s",
+        "Grok 4 · auto · [Dashboard]"
+      ],
+      "expect": {
+        "activity": "ready"
+      }
+    },
+    {
+      "id": "grok-working-spinner",
+      "cli": "grok",
+      "lines": [
+        "⠹ Thinking about the implementation..."
+      ],
+      "expect": {
+        "activity": "working"
+      }
+    },
+    {
+      "id": "grok-working-esc-interrupt",
+      "cli": "grok",
+      "lines": [
+        "• esc to interrupt",
+        "Grok 4 · auto"
+      ],
+      "expect": {
+        "activity": "working"
+      }
+    },
+    {
+      "id": "grok-confirm-permission",
+      "cli": "grok",
+      "lines": [
+        "Permission required",
+        "Allow running command? [y/n]"
+      ],
+      "expect": {
+        "activity": "confirm"
+      }
+    },
+    {
+      "id": "grok-idle-turn-failed",
+      "cli": "grok",
+      "lines": [
+        "Turn failed",
+        "Grok 4 · auto"
+      ],
+      "expect": {
+        "activity": "error"
+      }
+    },
+    {
+      "id": "copilot-idle-shortcuts",
+      "cli": "copilot",
+      "lines": [
+        "Summary complete.",
+        "Type @ to mention · shift+tab mode · ? for shortcuts"
+      ],
+      "expect": {
+        "activity": "ready"
+      }
+    },
+    {
+      "id": "copilot-working-esc-cancel",
+      "cli": "copilot",
+      "lines": [
+        "Working... esc to cancel",
+        "Type @ to mention · ? for shortcuts"
+      ],
+      "expect": {
+        "activity": "working"
+      }
+    },
+    {
+      "id": "copilot-working-spinner",
+      "cli": "copilot",
+      "lines": [
+        "⠙ Generating patch..."
+      ],
+      "expect": {
+        "activity": "working"
+      }
+    },
+    {
+      "id": "copilot-confirm-permission",
+      "cli": "copilot",
+      "lines": [
+        "Permission required",
+        "Yes, and allow for the rest of session",
+        "Deny"
+      ],
+      "expect": {
+        "activity": "confirm"
+      }
+    },
+    {
+      "id": "opencode-idle-ask-anything",
+      "cli": "opencode",
+      "lines": [
+        "Done refactoring.",
+        "> Ask anything...",
+        "ctrl+p commands"
+      ],
+      "expect": {
+        "activity": "ready"
+      }
+    },
+    {
+      "id": "opencode-working-esc-interrupt",
+      "cli": "opencode",
+      "lines": [
+        "Running tool...",
+        "[⋯] esc again to interrupt"
+      ],
+      "expect": {
+        "activity": "working"
+      }
+    },
+    {
+      "id": "opencode-confirm-permission",
+      "cli": "opencode",
+      "lines": [
+        "⚠ Permission required",
+        "Allow once · Allow always · Reject"
+      ],
+      "expect": {
+        "activity": "confirm"
+      }
+    },
+    {
+      "id": "opencode-idle-with-error",
+      "cli": "opencode",
+      "lines": [
+        "Error: Provider unavailable",
+        "> Ask anything...",
+        "ctrl+p commands"
+      ],
+      "expect": {
+        "activity": "error"
+      }
+    },
+    {
+      "id": "pi-idle-with-footer-metrics",
+      "cli": "pi",
+      "lines": [
+        "────────────────────────────────",
+        "> ",
+        "────────────────────────────────",
+        "↑12.5k ↓3.2k 42%/200k (auto) (anthropic) claude-sonnet-4 • thinking high"
+      ],
+      "expect": {
+        "activity": "ready",
+        "piFooter": {
+          "model": "claude-sonnet-4",
+          "effort": "high",
+          "tokens": 15700,
+          "contextPercent": 42,
+          "contextWindow": 200000
+        }
+      }
+    },
+    {
+      "id": "pi-working-compacting-border",
+      "cli": "pi",
+      "lines": [
+        "──────────────── Compacting context",
+        "> ",
+        "────────────────────────────────"
+      ],
+      "expect": {
+        "activity": "working"
+      }
+    }
+  ],
+  "titleBaselines": {
+    "codex": [
+      {
+        "title": "019c5f2a-1234-7abc-8def-0123456789ab | Ready",
+        "expect": { "id": "019c5f2a-1234-7abc-8def-0123456789ab", "activity": "ready" }
+      },
+      {
+        "title": "019c5f2a-1234-7abc-8def-0123… | Working ⠋",
+        "expect": { "id": "019c5f2a-1234-7abc-8def-0123", "activity": "working" }
+      },
+      {
+        "title": "019c5f2a-1234-7abc-8def-0123456789ab | Thinking",
+        "expect": { "id": "019c5f2a-1234-7abc-8def-0123456789ab", "activity": "working" }
+      },
+      {
+        "title": "[!] Approval Required",
+        "expect": { "activity": "confirm" }
+      },
+      {
+        "title": "019c5f2a-1234-7abc-8def-0123456789ab | Waiting for approval",
+        "expect": { "id": "019c5f2a-1234-7abc-8def-0123456789ab", "activity": "confirm" }
+      },
+      {
+        "title": "019c5f2a-1234-7abc-8def-0123456789ab | Failed",
+        "expect": { "id": "019c5f2a-1234-7abc-8def-0123456789ab", "activity": "error" }
+      }
+    ],
+    "grok": [
+      { "title": "⠋ Thinking", "expect": "working" },
+      { "title": "[!] Action required", "expect": "confirm" },
+      { "title": "Grok Build", "expect": null }
+    ]
+  },
+  "oscBaselines": {
+    "osc7501": [
+      { "id": "working", "chunk": "\u001b]7501;state=working\u0007", "expect": "working" },
+      { "id": "blocked", "chunk": "\u001b]7501;state=blocked\u0007", "expect": "confirm" },
+      { "id": "idle", "chunk": "\u001b]7501;state=idle\u0007", "expect": "ready" },
+      { "id": "done-st", "chunk": "\u001b]7501;state=done\u001b\\", "expect": "ready" },
+      { "id": "error", "chunk": "\u001b]7501;state=error\u0007", "expect": "error" },
+      { "id": "working-then-idle", "chunk": "\u001b]7501;state=working\u0007\u001b]7501;state=idle\u0007", "expect": "ready" },
+      { "id": "error-preserved-over-idle", "chunk": "\u001b]7501;state=error\u0007\u001b]7501;state=idle\u0007", "expect": "error" },
+      { "id": "query-ignored", "chunk": "\u001b]7501;?\u0007", "expect": null }
+    ],
+    "osc9_4": [
+      { "id": "progress-working", "chunk": "\u001b]9;4;1;45\u0007", "expect": "working" },
+      { "id": "progress-error", "chunk": "\u001b]9;4;2;0\u0007", "expect": "error" },
+      { "id": "progress-confirm-3", "chunk": "\u001b]9;4;3;0\u0007", "expect": "confirm" },
+      { "id": "progress-confirm-4", "chunk": "\u001b]9;4;4;0\u0007", "expect": "confirm" },
+      { "id": "progress-ready", "chunk": "\u001b]9;4;0;0\u0007", "expect": "ready" },
+      { "id": "error-preserved-over-clear", "chunk": "\u001b]9;4;2;0\u0007\u001b]9;4;0;0\u0007", "expect": "error" }
+    ]
+  },
+  "ledgerGuardBaselines": [
+    {
+      "id": "block-stale-error-while-working",
+      "ledgerHasError": true,
+      "ledgerUpdatedAt": 1700000000000,
+      "guard": { "turnStartedAt": 1700000060000, "clearedLedgerUpdatedAt": 1700000000000 },
+      "currentActivity": "working",
+      "screenHasAbort": false,
+      "expect": false
+    },
+    {
+      "id": "block-stale-error-after-turn2-finishes-same-watermark",
+      "ledgerHasError": true,
+      "ledgerUpdatedAt": 1700000000500,
+      "guard": { "turnStartedAt": 1700000000550, "clearedLedgerUpdatedAt": 1700000000500 },
+      "currentActivity": "ready",
+      "screenHasAbort": false,
+      "expect": false
+    },
+    {
+      "id": "block-stale-error-older-than-turn-start-without-watermark",
+      "ledgerHasError": true,
+      "ledgerUpdatedAt": 1700000000000,
+      "guard": { "turnStartedAt": 1700000005000 },
+      "currentActivity": "ready",
+      "screenHasAbort": false,
+      "expect": false
+    },
+    {
+      "id": "block-untimestamped-error-after-new-turn-started",
+      "ledgerHasError": true,
+      "ledgerUpdatedAt": null,
+      "guard": { "turnStartedAt": 1700000005000, "clearedLedgerUpdatedAt": 1700000000000 },
+      "currentActivity": "ready",
+      "screenHasAbort": false,
+      "expect": false
+    },
+    {
+      "id": "allow-fresh-turn2-error-after-disk-flush",
+      "ledgerHasError": true,
+      "ledgerUpdatedAt": 1700000060400,
+      "guard": { "turnStartedAt": 1700000060000, "clearedLedgerUpdatedAt": 1700000000000 },
+      "currentActivity": "ready",
+      "screenHasAbort": false,
+      "expect": true
+    },
+    {
+      "id": "block-fresh-error-when-screen-shows-user-abort",
+      "ledgerHasError": true,
+      "ledgerUpdatedAt": 1700000060400,
+      "guard": { "turnStartedAt": 1700000060000, "clearedLedgerUpdatedAt": 1700000000000 },
+      "currentActivity": "ready",
+      "screenHasAbort": true,
+      "expect": false
+    },
+    {
+      "id": "allow-restored-historical-session-error-without-guard",
+      "ledgerHasError": true,
+      "ledgerUpdatedAt": 1700000000000,
+      "guard": null,
+      "currentActivity": "ready",
+      "screenHasAbort": false,
+      "expect": true
+    },
+    {
+      "id": "block-restored-session-error-when-aborted",
+      "ledgerHasError": true,
+      "ledgerUpdatedAt": 1700000000000,
+      "guard": null,
+      "currentActivity": "ready",
+      "screenHasAbort": true,
+      "expect": false
+    },
+    {
+      "id": "clean-ledger-always-false",
+      "ledgerHasError": false,
+      "ledgerUpdatedAt": 1700000060400,
+      "guard": null,
+      "currentActivity": "ready",
+      "screenHasAbort": false,
+      "expect": false
+    }
+  ]
+}

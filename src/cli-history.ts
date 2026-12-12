@@ -312,12 +312,14 @@ interface DetailStreamState extends DetailParseState {
     snapshot: SessionDetails;
 }
 
-function buildDetailSnapshot(state: DetailParseState): SessionDetails {
+function buildDetailSnapshot(state: DetailParseState, fileMtimeMs?: number): SessionDetails {
     const detail: SessionDetails = {};
     if (state.explicitModel) detail.model = state.explicitModel;
     if (state.explicitEffort !== undefined) detail.effort = state.explicitEffort;
     if (state.hasError !== undefined) detail.hasError = state.hasError;
     if (state.promptCount > 0) detail.promptCount = state.promptCount;
+    const updatedAt = Math.max(Number.isFinite(state.lastEntryDate) ? state.lastEntryDate : 0, fileMtimeMs ?? 0);
+    if (updatedAt > 0) detail.updatedAt = updatedAt;
     if (state.totalTokens > 0) {
         if (!detail.model && state.lastEntryModel && state.lastEntryModel !== '未知模型') {
             detail.model = state.lastEntryModel;
@@ -1017,7 +1019,7 @@ export class CliHistory {
             }
         }
 
-        const snapshot = buildDetailSnapshot(snapshotState);
+        const snapshot = buildDetailSnapshot(snapshotState, info.mtimeMs);
         if (state.budgetExceeded) {
             // Release map memory past budget; subsequent updates perform rate-limited exact full re-parse.
             state.keyTotals.clear();
@@ -1184,6 +1186,8 @@ export class CliHistory {
         }
         const result = { mtime: combinedMtime, size: combinedSize, entries: [...entries.values()].sort((a, b) => a.date - b.date), detail };
         const last = result.entries.at(-1);
+        const updatedAt = Math.max(combinedMtime, last?.date ?? 0);
+        if (updatedAt > 0) detail.updatedAt = updatedAt;
         if (last) {
             if (!detail.model) detail.model = last.model === '未知模型' ? undefined : last.model;
             detail.tokens = result.entries.reduce((total, entry) => total + entry.input + entry.cached + entry.output, 0);
@@ -1574,7 +1578,9 @@ export class CliHistory {
             const model = clip(info?.model?.id ?? info?.model) || entries.at(-1)?.model || undefined;
             const effort = clip(info?.model?.variant) || undefined;
             const totalTokens = entries.length ? entries.reduce((sum, item) => sum + item.input + item.cached + item.output, 0) : undefined;
+            const updatedAt = entries.reduce((max, item) => Math.max(max, item.date), session.updatedAt || 0) || undefined;
             const detail: SessionDetails = {
+                updatedAt,
                 model: model === 'opencode' ? undefined : model,
                 effort,
                 tokens: totalTokens,
@@ -1698,7 +1704,9 @@ export class CliHistory {
         const grokPromptCount = Array.isArray(data?.turns) && data.turns.length
             ? data.turns.length
             : (typeof summary?.num_turns === 'number' && summary.num_turns > 0 ? summary.num_turns : undefined);
+        const grokUpdatedAt = entries.reduce((max, item) => Math.max(max, item.date), Math.max(mtime, session.updatedAt || 0)) || undefined;
         const detail: SessionDetails = {
+            updatedAt: grokUpdatedAt,
             model: clip(summary?.current_model_id ?? data?.session?.primaryModelId ?? signals?.primaryModelId) || undefined,
             effort: clip(summary?.reasoning_effort) || undefined,
             tokens: entries.length ? entries.reduce((sum, item) => sum + item.input + item.cached + item.output, 0) : undefined,
@@ -1867,6 +1875,8 @@ export class CliHistory {
             }
         }
         const finalEntries = (entries.length ? entries : fallbackEntries).sort((a, b) => a.date - b.date);
+        const copilotUpdatedAt = Math.max(info.mtimeMs, session.updatedAt || 0, finalEntries.at(-1)?.date ?? 0);
+        if (copilotUpdatedAt > 0) detail.updatedAt = copilotUpdatedAt;
         if (!detail.model && finalEntries.length) {
             const lastModel = finalEntries[finalEntries.length - 1].model;
             if (lastModel && lastModel !== 'copilot') detail.model = lastModel;

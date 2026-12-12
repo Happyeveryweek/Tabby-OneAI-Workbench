@@ -276,8 +276,9 @@ export function commandFor(project: Project, command: Command): LocalProfile['op
     const invocation = [command.executable, ...command.args];
     const env = command.codexHome ? { ...command.env, CODEX_HOME: command.codexHome } : command.env;
     const variables = Object.entries(env ?? {}).map(([key, value]) => `${key}=${value}`);
+    // Pi only needs missing tools. agy delegates through wrappers that try its native tools first.
     const wslScript = command.wslClipBin
-        ? `${linuxPathPrefix}PATH="$1:$PATH"; export PATH; [ -n "$WAYLAND_DISPLAY" ] || export WAYLAND_DISPLAY=tabby-oneai-clip; shift; exec "$@"`
+        ? `${linuxPathPrefix}export TABBY_ONEAI_CLIP_PATH="$PATH"; case "$1" in */pi) export PATH="$PATH:$1" ;; *) export PATH="$1:$PATH" ;; esac; shift; exec "$@"`
         : `${linuxPathPrefix}exec "$@"`;
     return project.distro
         ? { command: wsl, args: linuxArgs(project, 'bash', ['-lc', wslScript, '--', ...(command.wslClipBin ? [command.wslClipBin] : []), ...(variables.length ? ['env', ...variables] : []), ...invocation]) }

@@ -12,7 +12,7 @@ import type { WorkbenchLanguage } from './i18n';
 import { statusDisplay, taskStatusLabel, WorkspaceService } from './workspace';
 import type { RemovedSession, Task } from './workspace';
 import type { HistoryEntry } from './codex';
-import { defaultInterfaceFontSize, interfaceFontSizeRange, interfaceLetterSpacingRange, palettes, WorkbenchAppearance } from './appearance';
+import { defaultInterfaceFontSize, interfaceFontSizeRange, palettes, WorkbenchAppearance } from './appearance';
 import type { AppearanceTheme } from './appearance';
 
 interface SearchSessionItem {
@@ -94,9 +94,11 @@ interface RemovedProjectGroup {
         dialog.settings { box-sizing:border-box; width:min(860px, calc(100vw - 28px)); height:min(620px, calc(100dvh - 54px)); }
         dialog.search { box-sizing:border-box; width:min(760px, calc(100vw - 28px)); height:min(620px, calc(100dvh - 54px)); }
         dialog.usage { box-sizing:border-box; width:min(1100px, calc(100vw - 28px)); height:min(800px, calc(100dvh - 54px)); }
-        dialog.history { --history-top:max(44px,var(--oneai-history-top,0px)); box-sizing:border-box;
-            width:min(368px, calc(100vw - 24px)); inset-block-start:var(--history-top); margin:0 12px 12px auto;
-            height:calc(100dvh - var(--history-top) - 12px); max-height:none; }
+        dialog.history { --history-top:max(36px,var(--oneai-history-top,36px)); --history-bottom:max(10px,calc(var(--oneai-history-bottom,0px) + 8px)); box-sizing:border-box;
+            width:min(368px, calc(100vw - 24px)); inset-block-start:var(--history-top); margin:0 12px var(--history-bottom) auto;
+            height:calc(100dvh - var(--history-top) - var(--history-bottom)); max-height:none; }
+        .version-badge { font:var(--oneai-size-small) var(--oneai-mono-font,Consolas,monospace); padding:1.5px 6px; border-radius:5px;
+            background:color-mix(in srgb,currentColor 8%,transparent); color:var(--palette-fg-subtle,inherit); opacity:.85; flex:none; }
         dialog.history header { padding:10px 14px; }
         dialog.history .header-icon { width:24px; height:24px; border-radius:7px; font-size:12px; }
         header { display:flex; flex:none; align-items:center; justify-content:space-between; padding:12px 18px;
@@ -138,56 +140,70 @@ interface RemovedProjectGroup {
         .section-desc { margin:0; font-size:var(--oneai-size-meta); color:var(--palette-fg-subtle,color-mix(in srgb,currentColor 72%,transparent)); }
         .setting-card { border:1px solid var(--line); border-radius:9px; padding:14px 15px;
             background:var(--palette-elevated,color-mix(in srgb,currentColor 4%,transparent)); display:flex; flex-direction:column; gap:12px; }
+        .setting-card-inline { flex-direction:row; align-items:center; justify-content:space-between; gap:14px; padding:12px 15px; }
+        .setting-card-meta { display:flex; flex-direction:column; gap:3px; min-width:0; }
+        .setting-card-meta strong { font-size:var(--oneai-size-body); white-space:nowrap; }
+        .setting-card-meta small { font-size:var(--oneai-size-caption); color:var(--palette-fg-subtle,color-mix(in srgb,currentColor 70%,transparent)); }
         .card-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
         .card-head strong { font-size:var(--oneai-size-body); white-space:nowrap; flex:none; }
         .card-head small { font-size:var(--oneai-size-caption); color:var(--palette-fg-subtle,color-mix(in srgb,currentColor 70%,transparent)); }
 
-        .typography-grid { display:grid; grid-template-columns:1.15fr 1fr; gap:14px; align-items:start; }
-        .typography-grid .card-head { min-height:22px; margin-bottom:8px; }
-        .appearance-letter-spacing { grid-column:1 / -1; padding-top:12px; border-top:1px solid var(--line); }
-        .appearance-letter-spacing .card-head { margin-bottom:4px; }
-        .spacing-hint { display:block; margin-bottom:8px; font-size:var(--oneai-size-caption); line-height:1.45; }
-        .segmented { display:inline-flex; padding:3px; border-radius:9px;
+        .typography-row { display:flex; align-items:center; gap:10px; min-width:0; }
+        .typography-row .font-combo { flex:1; }
+        .segmented { display:inline-flex; padding:3px; border-radius:9px; flex:none;
             background:var(--palette-panel,color-mix(in srgb,currentColor 5%,transparent)); border:1px solid var(--line); gap:2px; }
         .segmented button { padding:4px 10px; border-radius:6px; border:1px solid transparent; background:transparent;
             font-size:var(--oneai-size-meta); }
         .segmented button.active { background:var(--palette-selected,color-mix(in srgb,var(--accent) 18%,transparent));
             border-color:color-mix(in srgb,var(--accent) 42%,transparent); font-weight:600; }
-        .size-pill { font-family:var(--oneai-mono-font,Consolas,monospace); font-size:var(--oneai-size-caption); padding:2px 7px; border-radius:6px;
-            background:var(--palette-control,transparent); border:1px solid var(--line); color:var(--accent); font-weight:600;
-            font-variant-numeric:tabular-nums; min-width:56px; text-align:center; box-sizing:border-box; }
-        .size-actions { display:flex; align-items:center; gap:6px; }
+        .size-actions { display:flex; align-items:center; gap:8px; }
         .font-reset-btn { padding:2px 8px; border-radius:6px; font-size:var(--oneai-size-small); border:1px solid var(--line); }
-        .font-size-slider { display:flex; align-items:center; gap:9px; min-height:34px; margin-top:0; }
-        .appearance-letter-spacing .font-size-slider { min-height:24px; margin-top:4px; }
-        .font-size-slider small { font-size:var(--oneai-size-caption); font-variant-numeric:tabular-nums; flex:none; }
-        input[type=range] { -webkit-appearance:none; appearance:none; flex:1; width:100%; height:20px; color:inherit; background:transparent; cursor:pointer; outline:none; margin:0; }
-        input[type=range]::-webkit-slider-runnable-track { height:4px; border-radius:999px;
-            background:linear-gradient(90deg, var(--accent) 0%, var(--accent) var(--pct, 0%), var(--palette-line-strong,color-mix(in srgb,currentColor 24%,transparent)) var(--pct, 0%), var(--palette-line-strong,color-mix(in srgb,currentColor 24%,transparent)) 100%); }
-        input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; appearance:none; width:14px; height:14px; margin-top:-5px; border-radius:50%;
-            background:var(--accent); border:2px solid var(--palette-surface,var(--theme-bg,#151c25));
-            box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 55%,transparent); transition:transform .12s ease, box-shadow .12s ease; }
-        input[type=range]:hover::-webkit-slider-thumb, input[type=range]:focus-visible::-webkit-slider-thumb {
-            transform:scale(1.14); box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 24%,transparent); }
+        .size-stepper { display:inline-flex; align-items:center; gap:6px; flex:none; }
+        .size-stepper-btn { width:34px; height:34px; padding:0; border-radius:9px; border:1px solid var(--line);
+            background:var(--palette-control,color-mix(in srgb,currentColor 4%,transparent));
+            display:grid; place-items:center; font-size:calc(var(--oneai-size) * 1.15); line-height:1; font-weight:500; }
+        .size-stepper-btn:hover:not(:disabled) { border-color:var(--palette-line-strong,var(--line));
+            background:var(--palette-control-hover,color-mix(in srgb,currentColor 10%,transparent)); }
+        .size-stepper-btn:active:not(:disabled) { transform:scale(.96); }
+        .size-stepper-value { min-width:62px; height:34px; padding:0 10px; border-radius:9px; box-sizing:border-box;
+            display:inline-flex; align-items:center; justify-content:center;
+            background:var(--palette-panel,color-mix(in srgb,currentColor 3%,transparent)); border:1px solid var(--line);
+            font-family:var(--oneai-mono-font,Consolas,monospace); font-size:var(--oneai-size-meta); font-weight:600;
+            font-variant-numeric:tabular-nums; letter-spacing:0px; word-spacing:0px; user-select:none; }
 
-        /* 统一等高主题色卡网格 */
-        .theme-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px; }
+        /* 统一等高主题色卡网格（3×2 对称满格） */
+        .theme-mode-bar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+        .theme-follow-hint { display:flex; align-items:center; gap:9px; padding:10px 12px; border-radius:9px;
+            background:color-mix(in srgb,currentColor 3%,transparent);
+            border:1px dashed color-mix(in srgb,var(--palette-line-strong,var(--line)) 85%,transparent);
+            font-size:var(--oneai-size-meta); color:var(--palette-fg-subtle,color-mix(in srgb,currentColor 72%,transparent)); line-height:1.45; }
+        .theme-follow-hint i { flex:none; color:var(--accent); }
+        .theme-follow-hint strong { color:var(--palette-fg-muted,inherit); font-weight:600; }
+        .theme-group-label { font-size:var(--oneai-size-caption); font-weight:600; color:var(--palette-fg-subtle,color-mix(in srgb,currentColor 68%,transparent));
+            margin:2px 0 -4px; display:flex; align-items:center; justify-content:space-between; }
+        .theme-group-label + .theme-grid { margin-top:0; }
+        .theme-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:9px; }
+        .theme-sync-row { padding-top:12px; border-top:1px solid var(--line); display:flex; align-items:center; justify-content:space-between; gap:12px; }
+        .theme-sync-meta { display:flex; flex-direction:column; gap:2px; min-width:0; }
+        .theme-sync-meta strong { font-size:var(--oneai-size-meta); font-weight:600; }
+        .theme-sync-meta small { font-size:var(--oneai-size-caption); color:var(--palette-fg-subtle,color-mix(in srgb,currentColor 70%,transparent)); line-height:1.45; }
         .theme-grid button { display:flex; flex-direction:column; align-items:stretch; gap:8px; height:auto; padding:9px 10px 8px;
-            border-radius:10px; border:1px solid var(--line); background:var(--card-bg,var(--palette-control,transparent));
+            border-radius:10px; border:1px solid var(--card-line,var(--line)); background:var(--card-bg,var(--palette-control,transparent));
+            color:var(--card-fg,inherit);
             text-align:start; min-width:0; transition:border-color .14s ease,transform .12s ease,box-shadow .14s ease; }
         .theme-grid button:hover:not(:disabled) { background:var(--card-bg,var(--palette-control-hover,transparent));
-            border-color:var(--palette-line-strong,var(--line)); transform:translateY(-1px); }
-        .theme-grid [aria-pressed="true"] { border-color:var(--accent); font-weight:600;
-            box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 45%,transparent); }
+            border-color:var(--card-accent,var(--palette-line-strong,var(--line))); transform:translateY(-1px); }
+        .theme-grid [aria-pressed="true"] { border-color:var(--card-accent,var(--accent)); font-weight:600;
+            box-shadow:0 0 0 1px color-mix(in srgb,var(--card-accent,var(--accent)) 45%,transparent); }
         .theme-mini { height:36px; border-radius:6px; padding:6px 7px; background:var(--mini-bg,#1a1b26);
-            border:1px solid color-mix(in srgb,var(--mini-fg,#fff) 11%,transparent);
+            border:1px solid color-mix(in srgb,var(--mini-fg,#fff) 13%,transparent);
             display:flex; flex-direction:column; justify-content:space-between; box-sizing:border-box; }
         .theme-mini-row { display:flex; align-items:center; gap:4px; }
         .theme-mini-bar { height:3px; border-radius:999px; display:block; }
         .theme-mini-dot { width:4px; height:4px; border-radius:50%; display:block; flex:none; }
         .theme-card-foot { display:flex; align-items:center; justify-content:space-between; gap:6px; min-width:0; font-size:var(--oneai-size-caption); }
         .theme-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-        .theme-check { color:var(--accent); font-size:var(--oneai-size-caption); flex:none; }
+        .theme-check { color:var(--card-accent,var(--accent)); font-size:var(--oneai-size-caption); flex:none; }
 
         /* 圆角自定义下拉与内联字体输入选择器 */
         .cselect-trigger { box-sizing:border-box; display:flex; align-items:center; justify-content:space-between; gap:8px;
@@ -254,12 +270,9 @@ interface RemovedProjectGroup {
 
         .settings-list { border:1px solid var(--line); border-radius:9px; overflow:hidden;
             background:var(--palette-elevated,color-mix(in srgb,currentColor 4%,transparent)); }
-        .shortcut-row,.removed-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 14px; }
-        .removed-row { gap:10px; padding:6px 12px; min-height:36px; transition:background .12s; }
-        .removed-row:hover { background:var(--palette-hover,color-mix(in srgb,currentColor 4%,transparent)); }
-        .removed-main { display:flex; align-items:center; gap:8px; min-width:0; flex:1; }
-        .removed-title { font-weight:600; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .shortcut-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 14px; }
         .removed-actions { display:flex; align-items:center; gap:9px; flex:none; }
+        .removed-actions .delete-record { color:var(--palette-danger,light-dark(#a4404f,#cc7480)); white-space:nowrap; }
         .removed-time { font-family:var(--oneai-mono-font,Consolas,monospace); font-size:var(--oneai-size-caption); opacity:.68; white-space:nowrap;
             font-variant-numeric:tabular-nums; }
         .ui-btn-compact { height:26px; padding:0 9px; font-size:var(--oneai-size-caption); border-radius:7px; }
@@ -279,6 +292,20 @@ interface RemovedProjectGroup {
         .removed-group-head { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 12px;
             background:var(--palette-panel,color-mix(in srgb,currentColor 3%,transparent)); border-bottom:1px solid var(--line); }
         .removed-group-head.collapsed { border-bottom:0; }
+        .removed-group-sessions { list-style:none; margin:0; padding:0;
+            background:var(--palette-surface,transparent); --removed-tree-line:color-mix(in srgb,var(--palette-fg-subtle,currentColor) 36%,transparent); }
+        .removed-row { --branch-center:50%; position:relative; display:flex; align-items:center; justify-content:space-between;
+            gap:10px; min-height:36px; padding:6px 12px; padding-inline-start:62px; transition:background .12s; }
+        .removed-row + .removed-row { border-block-start:1px solid var(--line); }
+        .removed-row:hover { background:var(--palette-hover,color-mix(in srgb,currentColor 4%,transparent)); }
+        .removed-row::before,.removed-row::after { content:''; position:absolute; inset-inline-start:38px; box-sizing:border-box; pointer-events:none; }
+        .removed-row::after { inset-block-start:0; height:calc(var(--branch-center) + 1px); width:17px;
+            border-inline-start:1.5px solid var(--removed-tree-line); border-block-end:1.5px solid var(--removed-tree-line); border-end-start-radius:6px; }
+        .removed-row:not(:last-child)::before { inset-block-start:calc(var(--branch-center) - 4px); inset-block-end:-1px;
+            width:1.5px; background:var(--removed-tree-line); }
+        .removed-main { display:flex; align-items:center; gap:8px; min-width:0; min-height:24px; flex:1; }
+        .removed-main img,.removed-main .cli-tag { flex:none; }
+        .removed-title { font-weight:500; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
         .group-toggle-btn { display:flex; align-items:center; gap:8px; border:0; background:transparent; padding:2px 4px;
             min-width:0; flex:1; text-align:start; font-weight:600; }
         .group-toggle-btn:hover { background:transparent!important; color:var(--accent); }
@@ -323,7 +350,7 @@ interface RemovedProjectGroup {
         .search-status-badge::before { content:''; width:5px; height:5px; border-radius:50%; background:currentColor; flex:none; box-sizing:border-box; }
         .search-status-badge.running,.search-status-badge.working { color:var(--accent); }
         .search-status-badge.ready,.search-status-badge.online { color:var(--palette-success,light-dark(#34764c,#74b484)); }
-        .search-status-badge.starting,.search-status-badge.waiting,.search-status-badge.dormant { color:var(--palette-warning,light-dark(#936925,#c9a265)); }
+        .search-status-badge.starting,.search-status-badge.confirm,.search-status-badge.waiting,.search-status-badge.dormant { color:var(--palette-warning,light-dark(#936925,#c9a265)); }
         .search-status-badge.failed,.search-status-badge.error { color:var(--palette-danger,light-dark(#a4404f,#cc7480)); }
         .search-status-badge.stopped { color:var(--palette-fg-faint,color-mix(in srgb,currentColor 55%,transparent)); }
         .search-status-badge.stopped::before { background:transparent; border:1.5px solid currentColor; }
@@ -369,7 +396,7 @@ interface RemovedProjectGroup {
             background:transparent; border:0; }
         .confirm-pill::before { content:''; width:5px; height:5px; border-radius:50%; background:currentColor; flex:none; }
         .confirm-pill.working,.confirm-pill.running { color:var(--accent); }
-        .confirm-pill.waiting,.confirm-pill.starting,.confirm-pill.dormant { color:var(--palette-warning,light-dark(#936925,#c9a265)); }
+        .confirm-pill.confirm,.confirm-pill.waiting,.confirm-pill.starting,.confirm-pill.dormant { color:var(--palette-warning,light-dark(#936925,#c9a265)); }
         .confirm-actions { display:flex; justify-content:flex-end; gap:8px; padding:12px 18px; border-top:1px solid var(--line);
             background:var(--palette-panel,color-mix(in srgb,currentColor 3%,transparent)); }
         .confirm-keep { background:color-mix(in srgb,var(--accent) 18%,transparent); color:var(--accent);
@@ -382,7 +409,15 @@ interface RemovedProjectGroup {
             .settings-body { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
             nav { flex-direction:row; white-space:nowrap; border-inline-end:0; border-bottom:1px solid var(--line); }
             nav button { flex:none; }
-            .typography-grid,.cli-grid,.sessions-filter-bar { grid-template-columns:1fr; }
+            .cli-grid,.sessions-filter-bar { grid-template-columns:1fr; }
+            .removed-row,.removed-group-head { flex-wrap:wrap; }
+            .removed-row { --branch-center:18px; padding-inline-start:48px; }
+            .removed-row::before,.removed-row::after { inset-inline-start:25px; }
+            .removed-main,.group-toggle-btn { flex-basis:130px; }
+            .removed-actions { flex-wrap:wrap; justify-content:flex-end; max-width:100%; margin-inline-start:auto; }
+            .setting-card-inline { flex-direction:column; align-items:flex-start; }
+            .typography-row { flex-direction:column; align-items:stretch; }
+            .typography-row .size-stepper { justify-content:flex-start; }
         }
     `],
     template: `
@@ -392,6 +427,7 @@ interface RemovedProjectGroup {
                 <div class="header-left">
                     <span class="header-icon" aria-hidden="true"><i class="fas" [ngClass]="icons[page]"></i></span>
                     <h2>{{ dialogTitle }}</h2>
+                    <span *ngIf="page === 'settings'" class="version-badge">v{{ version }}</span>
                     <span *ngIf="page === 'usage' && usageScope as scope" class="usage-scope-pill" [class.is-session]="scope.kind === 'session'" [title]="scope.label">
                         <span class="scope-kind">{{ scope.kind === 'session' ? i18n.text('当前会话', 'Session') : i18n.text('当前项目', 'Project') }}</span>
                         <span class="scope-sep">·</span>
@@ -415,7 +451,9 @@ interface RemovedProjectGroup {
                                 [attr.aria-label]="i18n.text('搜索项目历史会话', 'Search project session history')"
                                 [value]="searchQuery" (input)="onSearchQueryInput($any($event.target).value)">
                         </div>
-                        <button type="button" class="ui-btn-primary" [disabled]="searchLoading" (click)="loadProjectSearch(undefined, true)">
+                        <button type="button" class="ui-btn-primary" [disabled]="searchLoading"
+                            [title]="i18n.text('重新扫描该项目历史会话，并同步刷新侧栏列表与 Git 状态', 'Rescan project session history and sync sidebar list & Git status')"
+                            (click)="loadProjectSearch(undefined, true)">
                             {{ searchLoading ? i18n.text('加载中…', 'Loading…') : i18n.text('刷新', 'Refresh') }}
                         </button>
                     </div>
@@ -491,11 +529,11 @@ interface RemovedProjectGroup {
                     <div *ngSwitchCase="'appearance'" class="settings-page">
                         <div>
                             <h3 class="section-title">{{ i18n.text('外观与排版', 'Appearance & Typography') }}</h3>
-                            <p class="section-desc">{{ i18n.text('自定义工作台语言、字号、字体及配色主题，更改会立即生效。', 'Customize workbench language, font size, font family, and color theme. Changes take effect immediately.') }}</p>
+                            <p class="section-desc">{{ i18n.text('自定义工作台语言、字体字号及配色主题，更改会立即生效。', 'Customize workbench language, font, size, and color theme. Changes take effect immediately.') }}</p>
                         </div>
 
-                        <section class="setting-card" [attr.aria-label]="i18n.text('工作台语言设置', 'Workbench language setting')">
-                            <div class="card-head">
+                        <section class="setting-card setting-card-inline" [attr.aria-label]="i18n.text('工作台语言设置', 'Workbench language setting')">
+                            <div class="setting-card-meta">
                                 <strong>{{ i18n.text('界面语言', 'Interface Language') }}</strong>
                                 <small>{{ i18n.text('与 Tabby 界面语言相互独立', 'Independent from Tabby UI language') }}</small>
                             </div>
@@ -507,146 +545,128 @@ interface RemovedProjectGroup {
                             </div>
                         </section>
 
-                        <section class="setting-card" [attr.aria-label]="i18n.text('排版与字体设置', 'Typography settings')">
-                            <div class="typography-grid">
-                                <div class="appearance-font-size">
-                                    <div class="card-head">
-                                        <strong id="oneai-font-size-label">{{ i18n.text('工作台字号', 'Font Size') }}</strong>
-                                        <span class="size-actions">
-                                            <button *ngIf="appearance.fontSize !== defaultSize" type="button" class="font-reset-btn"
-                                                (click)="resetAppearanceSize()">{{ i18n.text('恢复默认', 'Reset') }}</button>
-                                            <span class="size-pill">{{ appearance.fontSize }} px</span>
-                                        </span>
-                                    </div>
-                                    <label class="font-size-slider">
-                                        <small class="muted">{{ appearanceSizeRange.min }}</small>
-                                        <input type="range" [attr.aria-label]="i18n.text('工作台字号', 'Font Size')" [min]="appearanceSizeRange.min" [max]="appearanceSizeRange.max"
-                                            [style.--pct]="rangePercent(appearance.fontSize, appearanceSizeRange.min, appearanceSizeRange.max)"
-                                            [value]="appearance.fontSize" (input)="setAppearanceSize($any($event.target).valueAsNumber)">
-                                        <small class="muted">{{ appearanceSizeRange.max }}</small>
-                                    </label>
+                        <section class="setting-card" [attr.aria-label]="i18n.text('工作台字体与字号设置', 'Workbench font and size settings')">
+                            <div class="card-head">
+                                <strong id="oneai-font-label">{{ i18n.text('工作台字体与字号', 'Font & Size') }}</strong>
+                                <span class="size-actions">
+                                    <button *ngIf="appearance.fontFamily || appearance.fontSize !== defaultSize" type="button" class="font-reset-btn"
+                                        (click)="resetAppearanceTypography(fontInput)">{{ i18n.text('恢复默认', 'Reset') }}</button>
+                                    <small>{{ i18n.text('可输入或选择本机字体', 'Type or pick a font') }}</small>
+                                </span>
+                            </div>
+                            <div class="typography-row">
+                                <div #fontCombo class="font-combo" (click)="$event.stopPropagation()">
+                                    <input #fontInput type="text" class="font-combo-input"
+                                        aria-labelledby="oneai-font-label" aria-autocomplete="list"
+                                        [attr.aria-expanded]="fontMenuOpen" aria-controls="oneai-font-menu"
+                                        [placeholder]="i18n.text('默认（Noto Sans SC）', 'Default (Noto Sans SC)')"
+                                        [value]="fontInputValue"
+                                        (focus)="onFontFocus(fontCombo)"
+                                        (click)="onFontClick(fontCombo)"
+                                        (input)="onFontInput($any($event.target).value, fontCombo)"
+                                        (keydown)="onFontKeydown($event, fontInput)"
+                                        (blur)="onFontBlur()">
+                                    <button type="button" class="font-combo-toggle" tabindex="-1"
+                                        [attr.aria-label]="i18n.text('展开字体列表', 'Toggle font list')"
+                                        (mousedown)="$event.preventDefault()"
+                                        (click)="toggleFontDropdown(fontCombo, fontInput)">
+                                        <i class="fas fa-angle-down" aria-hidden="true"></i>
+                                    </button>
                                 </div>
-
-                                <div class="appearance-font">
-                                    <div class="card-head">
-                                        <strong id="oneai-font-label">{{ i18n.text('工作台字体', 'Font Family') }}</strong>
-                                        <span class="size-actions">
-                                            <button *ngIf="appearance.fontFamily" type="button" class="font-reset-btn"
-                                                (click)="selectAppearanceFont('')">{{ i18n.text('恢复默认', 'Reset') }}</button>
-                                            <small>{{ i18n.text('可输入/复制字体名', 'Type or copy font') }}</small>
-                                        </span>
-                                    </div>
-                                    <div #fontCombo class="font-combo" (click)="$event.stopPropagation()">
-                                        <input #fontInput type="text" class="font-combo-input"
-                                            aria-labelledby="oneai-font-label" aria-autocomplete="list"
-                                            [attr.aria-expanded]="fontMenuOpen" aria-controls="oneai-font-menu"
-                                            [placeholder]="i18n.text('默认（Noto Sans SC）', 'Default (Noto Sans SC)')"
-                                            [value]="fontInputValue"
-                                            (focus)="onFontFocus(fontCombo)"
-                                            (click)="onFontClick(fontCombo)"
-                                            (input)="onFontInput($any($event.target).value, fontCombo)"
-                                            (keydown)="onFontKeydown($event, fontInput)"
-                                            (blur)="onFontBlur()">
-                                        <button type="button" class="font-combo-toggle" tabindex="-1"
-                                            [attr.aria-label]="i18n.text('展开字体列表', 'Toggle font list')"
-                                            (mousedown)="$event.preventDefault()"
-                                            (click)="toggleFontDropdown(fontCombo, fontInput)">
-                                            <i class="fas fa-angle-down" aria-hidden="true"></i>
-                                        </button>
-                                    </div>
-                                    <div *ngIf="fontMenuOpen" id="oneai-font-menu" class="cselect-popover font-combo-popover" role="listbox"
-                                        [style.left.px]="fontMenuLeft" [style.top.px]="fontMenuTop" [style.bottom]="fontMenuBottom"
-                                        [style.width.px]="fontMenuWidth" [style.max-height.px]="fontMenuMaxHeight"
-                                        (mousedown)="$event.preventDefault()" (click)="$event.stopPropagation()">
-                                        <div class="font-options">
-                                            <button *ngIf="showDefaultFontOption" type="button" class="font-option"
-                                                [attr.aria-pressed]="!appearance.fontFamily" [class.highlighted]="fontHighlight === -1"
-                                                (mousedown)="$event.preventDefault()" (click)="selectAppearanceFont('', fontInput)">
-                                                <span>{{ i18n.text('默认（Noto Sans SC）', 'Default (Noto Sans SC)') }}</span>
-                                                <span *ngIf="!appearance.fontFamily" class="font-check" aria-hidden="true">✓</span>
-                                            </button>
-                                            <button *ngFor="let font of matchingFonts; let idx = index; trackBy: trackByValue" type="button"
-                                                class="font-option" [attr.aria-pressed]="isFontSelected(font)" [class.highlighted]="fontHighlight === idx"
-                                                (mousedown)="$event.preventDefault()" (click)="selectAppearanceFont(font, fontInput)">
-                                                <span>{{ font }}</span>
-                                                <span *ngIf="isFontSelected(font)" class="font-check" aria-hidden="true">✓</span>
-                                            </button>
-                                            <p *ngIf="fontsLoading && !fontFamilies.length" class="muted font-empty" role="status">{{ i18n.text('正在读取本机字体…', 'Loading installed fonts…') }}</p>
-                                            <p *ngIf="fontEditing && fontQuery.trim() && !matchingFonts.length" class="muted font-empty" role="status">{{ i18n.text('按 Enter 使用当前字体名，或清空恢复默认', 'Press Enter to apply custom font name, or clear to reset') }}</p>
-                                        </div>
-                                    </div>
+                                <div class="size-stepper" role="group" [attr.aria-label]="i18n.text('工作台字号', 'Font Size')">
+                                    <button type="button" class="size-stepper-btn"
+                                        [disabled]="appearance.fontSize <= appearanceSizeRange.min"
+                                        [attr.aria-label]="i18n.text('减小字号', 'Decrease font size')"
+                                        [title]="i18n.text('减小字号', 'Decrease font size')"
+                                        (click)="stepAppearanceSize(-1)">−</button>
+                                    <span class="size-stepper-value" aria-live="polite">{{ appearance.fontSize }} px</span>
+                                    <button type="button" class="size-stepper-btn"
+                                        [disabled]="appearance.fontSize >= appearanceSizeRange.max"
+                                        [attr.aria-label]="i18n.text('增大字号', 'Increase font size')"
+                                        [title]="i18n.text('增大字号', 'Increase font size')"
+                                        (click)="stepAppearanceSize(1)">+</button>
                                 </div>
-
-                                <div class="appearance-letter-spacing">
-                                    <div class="card-head">
-                                        <strong id="oneai-letter-spacing-label">{{ i18n.text('工作台字间距', 'Letter Spacing') }}</strong>
-                                        <span class="size-actions">
-                                            <button *ngIf="!appearance.isAutoLetterSpacing" type="button" class="font-reset-btn"
-                                                (click)="resetAppearanceLetterSpacing()">{{ i18n.text('恢复自动', 'Auto') }}</button>
-                                            <span class="size-pill spacing-pill">{{ formatLetterSpacing(appearance.letterSpacing, appearance.isAutoLetterSpacing) }}</span>
-                                        </span>
-                                    </div>
-                                    <small class="muted spacing-hint">{{ appearance.isWideMonoActive() ? i18n.text('已选等宽中文字体，自动收紧为 -0.9 px 字距与中英文词距', 'Auto -0.9 px spacing for selected wide mono CJK font') : i18n.text('Noto Sans SC 默认 0.0 px 即可清晰混排无需调参；选用等宽中文字体时自动优化', 'Default 0.0 px needs no tuning with Noto Sans SC; auto-tightens for mono CJK fonts') }}</small>
-                                    <label class="font-size-slider">
-                                        <small class="muted">{{ appearanceSpacingRange.min }}</small>
-                                        <input type="range" [attr.aria-label]="i18n.text('工作台字间距', 'Letter Spacing')"
-                                            [min]="appearanceSpacingRange.min" [max]="appearanceSpacingRange.max" [step]="appearanceSpacingRange.step"
-                                            [style.--pct]="rangePercent(appearance.letterSpacing, appearanceSpacingRange.min, appearanceSpacingRange.max)"
-                                            [value]="appearance.letterSpacing" (input)="setAppearanceLetterSpacing($any($event.target).valueAsNumber)">
-                                        <small class="muted">+{{ appearanceSpacingRange.max }}</small>
-                                    </label>
+                            </div>
+                            <div *ngIf="fontMenuOpen" id="oneai-font-menu" class="cselect-popover font-combo-popover" role="listbox"
+                                [style.left.px]="fontMenuLeft" [style.top.px]="fontMenuTop" [style.bottom]="fontMenuBottom"
+                                [style.width.px]="fontMenuWidth" [style.max-height.px]="fontMenuMaxHeight"
+                                (mousedown)="$event.preventDefault()" (click)="$event.stopPropagation()">
+                                <div class="font-options">
+                                    <button *ngIf="showDefaultFontOption" type="button" class="font-option"
+                                        [attr.aria-pressed]="!appearance.fontFamily" [class.highlighted]="fontHighlight === -1"
+                                        (mousedown)="$event.preventDefault()" (click)="selectAppearanceFont('', fontInput)">
+                                        <span>{{ i18n.text('默认（Noto Sans SC）', 'Default (Noto Sans SC)') }}</span>
+                                        <span *ngIf="!appearance.fontFamily" class="font-check" aria-hidden="true">✓</span>
+                                    </button>
+                                    <button *ngFor="let font of matchingFonts; let idx = index; trackBy: trackByValue" type="button"
+                                        class="font-option" [attr.aria-pressed]="isFontSelected(font)" [class.highlighted]="fontHighlight === idx"
+                                        (mousedown)="$event.preventDefault()" (click)="selectAppearanceFont(font, fontInput)">
+                                        <span>{{ font }}</span>
+                                        <span *ngIf="isFontSelected(font)" class="font-check" aria-hidden="true">✓</span>
+                                    </button>
+                                    <p *ngIf="fontsLoading && !fontFamilies.length" class="muted font-empty" role="status">{{ i18n.text('正在读取本机字体…', 'Loading installed fonts…') }}</p>
+                                    <p *ngIf="fontEditing && fontQuery.trim() && !matchingFonts.length" class="muted font-empty" role="status">{{ i18n.text('按 Enter 使用当前字体名，或清空恢复默认', 'Press Enter to apply custom font name, or clear to reset') }}</p>
                                 </div>
                             </div>
                         </section>
 
-                        <section class="setting-card" *ngFor="let group of themeGroups; trackBy: trackByKey">
-                            <div class="card-head">
-                                <strong>{{ group.label }}</strong>
-                                <small>{{ i18n.text('点击色卡即时应用', 'Click swatch to apply immediately') }}</small>
+                        <section class="setting-card">
+                            <div class="theme-mode-bar">
+                                <strong style="font-size:var(--oneai-size-body)">{{ i18n.text('配色方案', 'Color Scheme') }}</strong>
+                                <div class="segmented" role="group" [attr.aria-label]="i18n.text('配色方案大类', 'Theme source')">
+                                    <button type="button" [class.active]="appearance.theme !== 'tabby'" [attr.aria-pressed]="appearance.theme !== 'tabby'"
+                                        (click)="setThemeSource('plugin')">{{ i18n.text('插件配色', 'Plugin Themes') }}</button>
+                                    <button type="button" [class.active]="appearance.theme === 'tabby'" [attr.aria-pressed]="appearance.theme === 'tabby'"
+                                        (click)="setThemeSource('tabby')">{{ i18n.text('Tabby 配色（跟随 Tabby）', 'Tabby Theme (Follow)') }}</button>
+                                </div>
                             </div>
-                            <div class="theme-grid" role="group" [attr.aria-label]="group.label">
-                                <button *ngIf="group.key === 'dark'" type="button" data-theme="tabby"
-                                    [attr.aria-pressed]="appearance.theme === 'tabby'" style="--card-bg:#141d27" (click)="setAppearance('tabby')">
-                                    <span class="theme-mini" style="--mini-bg:#141d27;--mini-fg:#e2e8f0" aria-hidden="true">
-                                        <span class="theme-mini-row">
-                                            <i class="theme-mini-bar" style="width:12px;background:#e2e8f0;opacity:.45"></i>
-                                            <i class="theme-mini-bar" style="width:18px;background:#6ea5ce"></i>
-                                            <i class="theme-mini-bar" style="width:16px;background:#74b484"></i>
-                                        </span>
-                                        <span class="theme-mini-row">
-                                            <i class="theme-mini-dot" style="background:#cc7480"></i>
-                                            <i class="theme-mini-dot" style="background:#c9a265"></i>
-                                            <i class="theme-mini-dot" style="background:#6ea5ce"></i>
-                                            <i class="theme-mini-bar" style="width:24px;background:#e2e8f0;opacity:.26;margin-inline-start:2px"></i>
-                                        </span>
-                                    </span>
-                                    <span class="theme-card-foot">
-                                        <span class="theme-name">{{ i18n.text('跟随 Tabby', 'Follow Tabby') }}</span>
-                                        <span *ngIf="appearance.theme === 'tabby'" class="theme-check" aria-hidden="true">✓</span>
-                                    </span>
-                                </button>
-                                <button *ngFor="let palette of group.options; trackBy: trackById" type="button" [attr.data-theme]="palette.id"
-                                    [attr.aria-pressed]="appearance.theme === palette.id" [title]="palette.label"
-                                    [style.--card-bg]="palette.bg" (click)="setAppearance(palette.id)">
-                                    <span class="theme-mini" [style.--mini-bg]="palette.bg" [style.--mini-fg]="palette.fg" aria-hidden="true">
-                                        <span class="theme-mini-row">
-                                            <i class="theme-mini-bar" style="width:12px;opacity:.45" [style.background]="palette.fg"></i>
-                                            <i class="theme-mini-bar" style="width:18px" [style.background]="palette.accent"></i>
-                                            <i class="theme-mini-bar" style="width:16px" [style.background]="palette.success"></i>
-                                        </span>
-                                        <span class="theme-mini-row">
-                                            <i class="theme-mini-dot" [style.background]="palette.danger"></i>
-                                            <i class="theme-mini-dot" [style.background]="palette.warning"></i>
-                                            <i class="theme-mini-dot" [style.background]="palette.accent"></i>
-                                            <i class="theme-mini-bar" style="width:24px;opacity:.26;margin-inline-start:2px" [style.background]="palette.fg"></i>
-                                        </span>
-                                    </span>
-                                    <span class="theme-card-foot">
-                                        <span class="theme-name">{{ palette.label }}</span>
-                                        <span *ngIf="appearance.theme === palette.id" class="theme-check" aria-hidden="true">✓</span>
-                                    </span>
-                                </button>
+                            <div *ngIf="appearance.theme === 'tabby'; else pluginThemeSection" class="theme-follow-hint">
+                                <i class="fas fa-info-circle" aria-hidden="true"></i>
+                                <span><strong>{{ i18n.text('跟随 Tabby 原生配色：', 'Following Tabby theme:') }}</strong>{{ i18n.text('工作台自动适配 Tabby 当前深浅主题，不覆盖 Tabby 界面与终端样式。', 'Workbench adapts automatically to Tabby without overriding host UI or terminal colors.') }}</span>
                             </div>
+                            <ng-template #pluginThemeSection>
+                                <ng-container *ngFor="let group of themeGroups; trackBy: trackByKey">
+                                    <div class="theme-group-label">{{ group.label }}</div>
+                                    <div class="theme-grid" role="group" [attr.aria-label]="group.label">
+                                        <button *ngFor="let palette of group.options; trackBy: trackById" type="button" [attr.data-theme]="palette.id"
+                                            [attr.aria-pressed]="appearance.theme === palette.id" [title]="palette.label"
+                                            [style.--card-bg]="palette.surface" [style.--card-fg]="palette.fg"
+                                            [style.--card-line]="palette.line" [style.--card-accent]="palette.accent"
+                                            (click)="setAppearance(palette.id)">
+                                            <span class="theme-mini" [style.--mini-bg]="palette.bg" [style.--mini-fg]="palette.fg" aria-hidden="true">
+                                                <span class="theme-mini-row">
+                                                    <i class="theme-mini-bar" style="width:12px;opacity:.45" [style.background]="palette.fg"></i>
+                                                    <i class="theme-mini-bar" style="width:18px" [style.background]="palette.accent"></i>
+                                                    <i class="theme-mini-bar" style="width:16px" [style.background]="palette.success"></i>
+                                                </span>
+                                                <span class="theme-mini-row">
+                                                    <i class="theme-mini-dot" [style.background]="palette.danger"></i>
+                                                    <i class="theme-mini-dot" [style.background]="palette.warning"></i>
+                                                    <i class="theme-mini-dot" [style.background]="palette.accent"></i>
+                                                    <i class="theme-mini-bar" style="width:24px;opacity:.26;margin-inline-start:2px" [style.background]="palette.fg"></i>
+                                                </span>
+                                            </span>
+                                            <span class="theme-card-foot">
+                                                <span class="theme-name">{{ palette.label }}</span>
+                                                <span *ngIf="appearance.theme === palette.id" class="theme-check" aria-hidden="true">✓</span>
+                                            </span>
+                                        </button>
+                                    </div>
+                                </ng-container>
+                                <div class="theme-sync-row">
+                                    <div class="theme-sync-meta">
+                                        <strong>{{ i18n.text('同时应用到 Tabby', 'Apply to Tabby') }}</strong>
+                                        <small>{{ appearance.syncTabby
+                                            ? i18n.text('已开启：将当前插件色卡同步至 Tabby 标签栏、外框与终端默认底色，整窗风格统一（不修改 config.yaml，保留 CLI 语法高亮）。', 'Enabled: syncs the selected plugin palette to Tabby chrome and default terminal canvas without modifying config.yaml.')
+                                            : i18n.text('已关闭：仅工作台插件使用所选色卡，Tabby 标签栏与终端保持各自原生配色。', 'Disabled: applies the palette to workbench surfaces only, keeping Tabby native chrome and terminal colors.') }}</small>
+                                    </div>
+                                    <button type="button" role="switch" class="cli-switch"
+                                        [attr.aria-label]="i18n.text('同时应用到 Tabby', 'Apply to Tabby')"
+                                        [attr.aria-checked]="appearance.syncTabby" (click)="toggleSyncTabby()">
+                                        <span class="cli-switch-track" aria-hidden="true"></span>
+                                    </button>
+                                </div>
+                            </ng-template>
                         </section>
                     </div>
 
@@ -655,7 +675,7 @@ interface RemovedProjectGroup {
                     <div *ngSwitchCase="'sessions'" class="settings-page">
                         <div>
                             <h3 class="section-title">{{ i18n.text('会话管理', 'Session Management') }}</h3>
-                            <p class="section-desc">{{ i18n.text('按所属项目与 AI CLI 筛选管理已移除的会话，随时可重新加回项目树，不会删除本地原始日志。', 'Filter and restore removed sessions by project or AI CLI. Local logs are never deleted.') }}</p>
+                            <p class="section-desc">{{ i18n.text('重新添加可将会话加回项目树。删除记录只清除工作台记录，原始 CLI 会话仍可在 CLI 中打开。', 'Restore adds sessions back to the project tree. Deleting records only clears them from the workbench. The original sessions remain available in their CLI.') }}</p>
                         </div>
                         <ng-container *ngIf="workspace.removedSessions.length; else noRemovedSessions">
                             <div class="sessions-filter-bar">
@@ -726,11 +746,16 @@ interface RemovedProjectGroup {
                                             <span class="env-tag" [class.win]="!group.distro">{{ group.distro ? 'WSL · ' + group.distro : 'PS7' }}</span>
                                             <span class="neutral-pill">{{ group.items.length }} {{ i18n.text('条', 'items') }}</span>
                                         </button>
-                                        <button type="button" class="ui-btn-subtle" (click)="restoreGroup(group.items)"
-                                            [title]="i18n.text('将该组下全部已移除会话重新加回项目树', 'Restore all removed sessions in this project')">{{ i18n.text('全部恢复', 'Restore all') }}</button>
+                                        <div class="removed-actions">
+                                            <button type="button" class="ui-btn-subtle" (click)="restoreGroup(group.items)"
+                                                [title]="i18n.text('将该组下当前显示的已移除会话重新加回项目树', 'Restore the removed sessions shown in this group')">{{ i18n.text('全部恢复', 'Restore all') }}</button>
+                                            <button type="button" class="ui-btn-subtle delete-record" [disabled]="deletingRemovedSessions"
+                                                (click)="deleteRemovedGroup(group)"
+                                                [title]="i18n.text('删除该项目下的全部已移除记录', 'Delete all removed records for this project')">{{ i18n.text('全部删除', 'Delete all') }}</button>
+                                        </div>
                                     </div>
-                                    <div *ngIf="isRemovedGroupExpanded(group.projectId)" class="settings-list" style="border:0;border-radius:0">
-                                        <div class="removed-row" *ngFor="let item of group.items; trackBy: trackByRemovedId">
+                                    <ul *ngIf="isRemovedGroupExpanded(group.projectId)" class="removed-group-sessions" [attr.aria-label]="group.projectName">
+                                        <li class="removed-row" *ngFor="let item of group.items; trackBy: trackByRemovedId">
                                             <div class="removed-main">
                                                 <img *ngIf="item.cliIcon" width="15" height="15" [src]="item.cliIcon" [class.codex-mark]="item.executable === 'codex'" [alt]="item.cliName">
                                                 <span class="removed-title" [title]="item.record.title">{{ item.record.title }}</span>
@@ -739,9 +764,11 @@ interface RemovedProjectGroup {
                                             <div class="removed-actions">
                                                 <time *ngIf="item.removedAtLabel" class="removed-time" [title]="i18n.text('移除于 ', 'Removed ') + item.removedAtLabel">{{ item.removedAtLabel }}</time>
                                                 <button type="button" class="ui-btn-primary ui-btn-compact" (click)="restoreSession(item.record)">{{ i18n.text('重新添加', 'Restore') }}</button>
+                                                <button type="button" class="ui-btn-subtle delete-record" [disabled]="deletingRemovedSessions"
+                                                    (click)="confirmDeleteRemovedSessions([item.record], item.record.title)">{{ i18n.text('删除记录', 'Delete record') }}</button>
                                             </div>
-                                        </div>
-                                    </div>
+                                        </li>
+                                    </ul>
                                 </div>
                             </div>
                             <ng-template #noMatchedRemovedSessions>
@@ -893,6 +920,7 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
     @ViewChild('confirmCloseDialog', { static: true }) confirmCloseDialog!: ElementRef<HTMLDialogElement>;
     page: 'history' | 'usage' | 'settings' | 'search' = 'history';
     section: 'appearance' | 'directories' | 'cli' | 'sessions' | 'shortcuts' = 'appearance';
+    readonly version = (require('../package.json') as { version: string }).version;
     session?: Task | HistoryEntry;
     visible = false;
     checking = false;
@@ -928,6 +956,7 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
     removedProjectGroups: RemovedProjectGroup[] = [];
     removedProjectFilterLabel = '';
     removedCliFilterLabel = '';
+    deletingRemovedSessions = false;
     private readonly manualRemovedGroupState = new Map<string, boolean>();
     private removedTreeVersion = -1;
     private removedLang = '';
@@ -948,11 +977,10 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
 
     readonly appearanceSizeRange = interfaceFontSizeRange;
     readonly defaultSize = defaultInterfaceFontSize;
-    readonly appearanceSpacingRange = interfaceLetterSpacingRange;
     readonly shortcuts = workbenchHotkeys;
     readonly cliList = supportedCli;
     readonly icons = { history: 'fa-history', usage: 'fa-chart-bar', settings: 'fa-cog', search: 'fa-search' };
-    themeGroups: { key: string; label: string; options: { id: AppearanceTheme; label: string; bg: string; fg: string; accent: string; success: string; warning: string; danger: string }[] }[] = [];
+    themeGroups: { key: string; label: string; options: { id: AppearanceTheme; label: string; bg: string; surface: string; line: string; fg: string; accent: string; success: string; warning: string; danger: string }[] }[] = [];
     sections: { key: 'appearance' | 'directories' | 'cli' | 'sessions' | 'shortcuts'; label: string; icon: string }[] = [];
 
     readonly trackByKey = (_: number, item: { key: string }) => item.key;
@@ -1009,12 +1037,15 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
     private rebuildStaticLabels(): void {
         this.themeGroups = [
             { key: 'dark', label: this.i18n.text('深色主题', 'Dark Themes') },
+            { key: 'light', label: this.i18n.text('浅色主题', 'Light Themes') },
         ].map(group => ({
             ...group,
             options: palettes.filter(palette => palette.group === group.key).map(({ id, label, colors }) => ({
                 id,
                 label: this.i18n.themeLabel(id, label),
                 bg: colors[0],
+                surface: colors[1],
+                line: colors[9],
                 fg: colors[11],
                 accent: colors[15],
                 success: colors[18],
@@ -1321,6 +1352,12 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
         const query = this.removedQuery.trim().toLowerCase();
         const groups = new Map<string, RemovedProjectGroup>();
         const removed = this.workspace.removedSessions;
+        if (this.removedProjectFilter && !removed.some(record => record.projectId === this.removedProjectFilter)) {
+            this.removedProjectFilter = '';
+        }
+        if (this.removedCliFilter && !removed.some(record => this.workspace.removedSessionCli(record) === this.removedCliFilter)) {
+            this.removedCliFilter = '';
+        }
 
         for (const raw of removed) {
             const meta = this.resolveRemovedMeta(raw);
@@ -1421,6 +1458,38 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
         }
     }
 
+    deleteRemovedGroup(group: RemovedProjectGroup): void {
+        const records = this.workspace.removedSessions.filter(record => record.projectId === group.projectId);
+        void this.confirmDeleteRemovedSessions(records, group.projectName, true);
+    }
+
+    async confirmDeleteRemovedSessions(records: RemovedSession[], label: string, wholeGroup = false): Promise<void> {
+        if (!records.length || this.deletingRemovedSessions) return;
+        this.error = '';
+        this.deletingRemovedSessions = true;
+        try {
+            const message = wholeGroup
+                ? this.i18n.text(`删除「${label}」的全部 ${records.length} 条已移除记录？`, `Delete all ${records.length} removed records for “${label}”?`)
+                : this.i18n.text(`删除「${label}」的工作台记录？`, `Delete the workbench record for “${label}”?`);
+            const detail = this.i18n.text(
+                '删除后无法在工作台中恢复。原始会话仍可在对应的 CLI 中打开。',
+                'Deleted records cannot be restored in the workbench. The original sessions remain available in their CLI.',
+            );
+            const { response } = await this.workspace.platform.showMessageBox({
+                type: 'warning', message, detail, defaultId: 0, cancelId: 0,
+                buttons: [this.i18n.text('取消', 'Cancel'), this.i18n.text('删除记录', 'Delete records')],
+            });
+            if (response !== 1) return;
+            this.workspace.deleteRemovedSessions(records);
+            this.rebuildRemovedView();
+        } catch {
+            this.error = this.i18n.text('无法删除工作台会话记录，请重试。', 'Unable to delete the workbench session records. Please retry.');
+        } finally {
+            this.deletingRemovedSessions = false;
+            this.cdr.markForCheck();
+        }
+    }
+
     // ---- 查找项目历史会话计算与操作 ----
     onSearchQueryInput(value: string): void {
         this.searchQuery = value;
@@ -1507,6 +1576,7 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
             });
             const rawEntries = await Promise.race([this.workspace.projectSessions(project, 200, forceRefresh), timeout])
                 .finally(() => { if (timer) clearTimeout(timer); });
+            if (forceRefresh) this.workspace.syncProjectSidebar(project);
             if (loadId !== this.searchLoadId) return;
             const entries = rawEntries.filter(entry => !this.workspace.isHistoryRemoved(entry));
             this.populateSearchItems(project, entries);
@@ -1559,6 +1629,18 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
         this.error = '';
         try { this.appearance.setTheme(theme); }
         catch { this.error = this.i18n.text('无法保存工作台主题。', 'Unable to save workbench theme.'); }
+    }
+
+    setThemeSource(source: 'plugin' | 'tabby'): void {
+        this.error = '';
+        try { this.appearance.setThemeSource(source); }
+        catch { this.error = this.i18n.text('无法保存工作台主题。', 'Unable to save workbench theme.'); }
+    }
+
+    toggleSyncTabby(): void {
+        this.error = '';
+        try { this.appearance.setSyncTabby(!this.appearance.syncTabby); }
+        catch { this.error = this.i18n.text('无法保存 Tabby 主题同步设置。', 'Unable to save Tabby theme sync setting.'); }
     }
 
     get fontInputValue(): string {
@@ -1756,39 +1838,28 @@ export class WorkbenchOverlay implements OnInit, OnDestroy, DoCheck {
         catch { this.error = this.i18n.text('无法保存工作台字体。', 'Unable to save workbench font.'); }
     }
 
-    resetAppearanceSize(): void {
+    resetAppearanceTypography(input?: HTMLInputElement): void {
         this.error = '';
-        try { this.appearance.resetFontSize(); }
-        catch { this.error = this.i18n.text('无法重置工作台字号。', 'Unable to reset font size.'); }
+        try { this.appearance.resetTypography(); }
+        catch {
+            this.error = this.i18n.text('无法重置工作台字体与字号。', 'Unable to reset workbench font and size.');
+            return;
+        }
+        this.fontDraft = '';
+        this.fontQuery = '';
+        this.fontEditing = false;
+        this.fontMenuOpen = false;
+        if (input) input.value = '';
+    }
+
+    stepAppearanceSize(delta: number): void {
+        this.setAppearanceSize(this.appearance.fontSize + delta);
     }
 
     setAppearanceSize(size: number): void {
         this.error = '';
         try { this.appearance.setFontSize(size); }
         catch { this.error = this.i18n.text('无法保存工作台字号。', 'Unable to save font size.'); }
-    }
-
-    rangePercent(value: number, min: number, max: number): string {
-        if (max <= min) return '0%';
-        const pct = Math.max(0, Math.min(100, ((value - min) * 100) / (max - min)));
-        return `${pct.toFixed(2)}%`;
-    }
-
-    formatLetterSpacing(spacing: number, auto = false): string {
-        const value = `${spacing > 0 ? '+' : ''}${spacing.toFixed(1)} px`;
-        return auto ? this.i18n.text(`自动 ${value}`, `Auto ${value}`) : value;
-    }
-
-    setAppearanceLetterSpacing(spacing: number): void {
-        this.error = '';
-        try { this.appearance.setLetterSpacing(spacing); }
-        catch { this.error = this.i18n.text('无法保存工作台字间距。', 'Unable to save letter spacing.'); }
-    }
-
-    resetAppearanceLetterSpacing(): void {
-        this.error = '';
-        try { this.appearance.resetLetterSpacing(); }
-        catch { this.error = this.i18n.text('无法重置工作台字间距。', 'Unable to reset letter spacing.'); }
     }
 
     toggleCliEnvMenu(trigger: HTMLElement, event: MouseEvent): void {

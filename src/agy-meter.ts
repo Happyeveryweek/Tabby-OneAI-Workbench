@@ -74,7 +74,10 @@ export function watchAgyMeterFile(resultFile: string, receive: (status: AgyStatu
             lastText = text;
             lastFresh = fresh;
             if (changed) {
-                if (!fresh && (parsed.activity === 'working' || parsed.activity === 'waiting')) {
+                if ((parsed.activity as string) === 'waiting') {
+                    parsed.activity = 'confirm';
+                }
+                if (!fresh && (parsed.activity === 'working' || parsed.activity === 'confirm')) {
                     parsed.activity = 'ready';
                 }
                 receive(parsed, fresh);

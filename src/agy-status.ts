@@ -295,14 +295,34 @@ export function parseAgyStatus(text: string, now = Date.now()): AgyStatus | unde
     const bgTasks = (count(data.task_count) ?? count(data.active_tasks) ?? count(data.background_tasks) ?? count(data.running_tasks) ?? 0)
         + runningSubagents;
     const agentState = typeof data.agent_state === 'string' ? data.agent_state.trim().toLowerCase() : '';
-    const waitingState = Boolean(
+    const confirmState = Boolean(
         data.tool_confirmation_pending
         || data.confirmation_pending
+        || data.approval_pending
         || data.question_pending
+        || data.input_pending
         || data.awaiting_confirmation
-        || ['waiting', 'waiting_for_input', 'waiting_for_confirmation', 'confirmation_required', 'blocked'].includes(agentState),
+        || data.needs_confirmation
+        || data.needs_approval
+        || [
+            'confirm',
+            'confirming',
+            'waiting',
+            'waiting_for_input',
+            'waiting_for_confirmation',
+            'waiting_for_approval',
+            'awaiting_confirmation',
+            'awaiting_approval',
+            'awaiting_input',
+            'confirmation_required',
+            'approval_required',
+            'action_required',
+            'input_required',
+            'permission_required',
+            'blocked',
+        ].includes(agentState),
     );
-    const activity = waitingState ? 'waiting'
+    const activity = confirmState ? 'confirm'
         : (['thinking', 'working', 'tool_use'].includes(agentState) || bgTasks > 0) ? 'working'
         : (['idle', 'ready', 'done', 'completed'].includes(agentState) || (!agentState && bgTasks === 0)) ? 'ready' : undefined;
     const rawSessionId = [data.conversation_id, data.session_id].find(value => typeof value === 'string' && value.trim())?.trim();

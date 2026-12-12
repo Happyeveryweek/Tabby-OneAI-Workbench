@@ -2,7 +2,9 @@ import { CommonModule } from '@angular/common';
 import { ApplicationRef, createComponent, EnvironmentInjector, Inject, Injectable, NgModule, NgZone, OnDestroy } from '@angular/core';
 import type { ComponentRef, Type } from '@angular/core';
 import type { Subscription } from 'rxjs';
+import { Subscription as RxSubscription } from 'rxjs';
 import { ConfigProvider, HotkeyProvider, HotkeysService, ToolbarButtonProvider } from './host';
+import type { Tab, TerminalScreen } from './host';
 import { workbenchHotkeys, WorkbenchHotkeyProvider } from './hotkeys';
 import { ProjectsComponent, StatusComponent, WorkbenchNavigation, WorkbenchTab } from './components';
 import { WorkspaceService } from './workspace';
@@ -10,7 +12,8 @@ import { CodexService } from './codex';
 import { CliDirectoriesPanel } from './codex-panel';
 import { WorkbenchOverlay } from './workbench-overlay';
 import { SessionPanelComponent } from './session-panel';
-import { defaultInterfaceFontSize, defaultInterfaceFontStack, defaultMonoFontStack, paletteStyles, systemUiFontStack, WorkbenchAppearance, workbenchSurfaces } from './appearance';
+import { defaultInterfaceFontSize, defaultInterfaceFontStack, defaultMonoFontStack, paletteStyles, systemUiFontStack, tabbySyncStyles, terminalAnsiKeys, WorkbenchAppearance, workbenchSurfaces } from './appearance';
+import type { TerminalAnsiPalette } from './appearance';
 import { WorkbenchI18n } from './i18n';
 
 const workbenchIconPath = 'M1 2h14v12H1zm1.5 1.5v9h11v-9zM4 5l3 3-3 3-1-1 2-2-2-2zm4 4.5h4V11H8z';
@@ -35,10 +38,27 @@ class WorkbenchLayout implements OnDestroy {
     private lastThemeBg?: string;
     private lastHostColorCss = '';
     private lastHeaderHeight = '';
+    private lastHeaderPadTop = '';
+    private lastStatusHeight = '';
     private lastHistoryTop = '';
+    private lastHistoryBottom = '';
+    private lastTabBarChrome = '';
     private ready: Subscription;
     private shortcuts: Subscription;
     private theme?: Subscription;
+    private tabsSync?: Subscription;
+    private terminalSyncTimer?: ReturnType<typeof setTimeout>;
+    private readonly watchedTerminalTabs = new Map<Tab, Subscription>();
+    private readonly savedXtermThemes = new WeakMap<TerminalScreen, {
+        background?: string;
+        foreground?: string;
+        cursor?: string;
+        selectionBackground?: string;
+        ansi: TerminalAnsiPalette;
+        appliedBg?: string;
+        appliedFg?: string;
+        appliedAnsiId?: string;
+    }>();
 
     constructor(
         @Inject(WorkspaceService) private readonly workspace: WorkspaceService,
@@ -67,6 +87,7 @@ class WorkbenchLayout implements OnDestroy {
         catch (error) { console.error('[tabby-oneai] overlay mount failed:', error); }
         this.css = document.createElement('style');
         this.css.textContent = `app-root .window:has(>oneai-projects) > .content.main { width:auto; min-width:0 }
+            app-root .window > .content.main > oneai-status { flex:none }
             app-root:has(> .window > oneai-projects) .tab-bar button:has(path[d="${workbenchIconPath}"]) { display:none!important; }
             app-root ${workbenchSurfaces} {
                 --oneai-opaque-base:light-dark(#f4f7fb,#151d28);
@@ -82,7 +103,7 @@ class WorkbenchLayout implements OnDestroy {
                 word-spacing:var(--oneai-interface-word-spacing,0px);
             }
             app-root ${workbenchSurfaces} :is(button, input, select, textarea, dialog) { letter-spacing:inherit; word-spacing:inherit; }
-            app-root ${workbenchSurfaces} :is(code, kbd, .metrics, .size-pill, .version, .branch, .runtime-badge, .origin-runtime, .recent-date, .nav-badge, .env-tag, .cli-tag, .removed-time, .kpi-value, time) { letter-spacing:0px; word-spacing:0px; }
+            app-root ${workbenchSurfaces} :is(code, kbd, .metrics, .size-stepper-value, .version, .version-badge, .branch, .fused-branch, .runtime-badge, .origin-runtime, .recent-date, .nav-badge, .env-tag, .cli-tag, .removed-time, .kpi-value, time) { letter-spacing:0px; word-spacing:0px; }
             app-root ${workbenchSurfaces} :is(img[alt="Codex"],img.codex-mark) { filter:var(--oneai-icon) }
             app-root tab-header > .index { display:none!important; }
             app-root tab-header > .index + .name { margin-left:0!important; }
@@ -116,8 +137,24 @@ class WorkbenchLayout implements OnDestroy {
             app-root tab-header .oneai-tab-spinner i:nth-child(7) { animation-delay:-.36s; }
             app-root tab-header .oneai-tab-spinner i:nth-child(5) { animation-delay:-.24s; }
             app-root tab-header .oneai-tab-spinner i:nth-child(3) { animation-delay:-.12s; }
+            @keyframes oneai-tab-confirm-pulse {
+                0%, 100% { opacity:.52; }
+                50% { opacity:1; }
+            }
+            app-root tab-header .oneai-tab-confirm {
+                width:8px; height:11px; display:inline-flex; flex-direction:column;
+                align-items:center; justify-content:center; gap:1.5px; flex:none;
+                color:var(--oneai-tab-confirm,light-dark(#936925,#c9a265));
+                animation:oneai-tab-confirm-pulse 1.8s ease-in-out infinite;
+            }
+            app-root tab-header .oneai-tab-confirm i {
+                display:block; width:2px; background:currentColor; border-radius:1px;
+            }
+            app-root tab-header .oneai-tab-confirm i:first-child { height:6px; }
+            app-root tab-header .oneai-tab-confirm i:last-child { height:2px; border-radius:50%; }
             @media (prefers-reduced-motion: reduce) {
-                app-root tab-header .oneai-tab-spinner i { animation:none; opacity:.85; }
+                app-root tab-header .oneai-tab-spinner i,
+                app-root tab-header .oneai-tab-confirm { animation:none; opacity:.9; }
             }
             @keyframes oneai-tab-breath-green {
                 0%, 100% { opacity:.52; }
@@ -131,11 +168,15 @@ class WorkbenchLayout implements OnDestroy {
                 background:var(--oneai-tab-running,#6699c4)!important; animation:oneai-tab-breath-green 2.6s ease-in-out infinite;
             }
             app-root tab-header:has(img.oneai-cli) > .colorbar:is([style*="184, 148, 88" i], [style*="#b89458" i]) {
-                background:#b89458!important; animation:oneai-tab-breath-amber 2.8s ease-in-out infinite;
+                background:var(--oneai-tab-confirm,#b89458)!important; animation:oneai-tab-breath-amber 2.8s ease-in-out infinite;
             }
             html.oneai-window-hidden app-root tab-header > .colorbar,
             html.oneai-window-hidden app-root tab-header .oneai-tab-spinner i,
-            html.oneai-window-hidden app-root .state-spinner i {
+            html.oneai-window-hidden app-root tab-header .oneai-tab-confirm,
+            html.oneai-window-hidden app-root .state-spinner i,
+            html.oneai-window-hidden app-root .dot.confirm,
+            html.oneai-window-hidden app-root .project.running-project,
+            html.oneai-window-hidden app-root .project.confirm-project {
                 animation-play-state:paused!important;
             }
             app-root .oneai-tooltip { position:fixed; inset:auto; margin:0; padding:6px 10px; max-width:min(360px,calc(100vw - 24px));
@@ -145,10 +186,13 @@ class WorkbenchLayout implements OnDestroy {
                 background-image:linear-gradient(var(--palette-elevated,var(--palette-surface,var(--theme-bg-more,#18222e))),var(--palette-elevated,var(--palette-surface,var(--theme-bg-more,#18222e))));
                 box-shadow:0 12px 30px #0007; font-size:var(--oneai-size-meta); line-height:1.4; pointer-events:none;
                 overflow-wrap:anywhere; white-space:pre-wrap; z-index:2147483647; }
-            ${paletteStyles}`;
+            ${paletteStyles}
+            ${tabbySyncStyles}`;
         this.hostColors = document.createElement('style');
         document.head.append(this.hostColors, this.css);
         this.theme = this.appearance.changed$.subscribe(this.applyTheme);
+        this.tabsSync = this.workspace.app.tabsChanged$.subscribe(() => this.watchAndSyncTerminalThemes());
+        this.watchAndSyncTerminalThemes();
         this.zone.runOutsideAngular(() => {
             this.setupTooltips(root);
             if (this.overlay) this.bindTooltipSurface?.(this.overlay.location.nativeElement);
@@ -180,13 +224,203 @@ class WorkbenchLayout implements OnDestroy {
         const theme = this.appearance.theme;
         if (theme === 'tabby') root.removeAttribute('data-oneai-theme');
         else root.setAttribute('data-oneai-theme', theme);
+        const synced = this.appearance.activeSyncedPalette();
+        if (synced) {
+            document.body?.setAttribute('data-oneai-sync-tabby', synced.id);
+            root.setAttribute('data-oneai-sync-tabby', synced.id);
+        } else {
+            document.body?.removeAttribute('data-oneai-sync-tabby');
+            root.removeAttribute('data-oneai-sync-tabby');
+        }
         const font = this.appearance.fontFamily.replace(/[\x00-\x1f\x7f]/g, '').replace(/["\\]/g, '\\$&');
         if (font) root.style.setProperty('--oneai-interface-font', `"${font}", ${systemUiFontStack}`);
         else root.style.removeProperty('--oneai-interface-font');
         root.style.setProperty('--oneai-interface-font-size', `${this.appearance.fontSize}px`);
         root.style.setProperty('--oneai-interface-letter-spacing', `${this.appearance.letterSpacing}px`);
         root.style.setProperty('--oneai-interface-word-spacing', `${this.appearance.wordSpacing}px`);
+        this.syncTerminalThemes();
+        this.scheduleTerminalThemeSync();
+        this.syncHostTabBarColors();
     };
+
+    private syncHostTabBarColors(): void {
+        const root = document.querySelector<HTMLElement>('app-root');
+        if (!root) return;
+        const synced = Boolean(this.appearance.activeSyncedPalette());
+        const tabBar = root.querySelector<HTMLElement>(':scope > .window > .content.main > .tab-bar');
+        if (synced || !tabBar) {
+            if (this.lastTabBarChrome) {
+                root.style.removeProperty('--oneai-tabbar-bg');
+                root.style.removeProperty('--oneai-tabbar-line');
+                root.style.removeProperty('--oneai-tabbar-fg');
+                root.style.removeProperty('--oneai-tabbar-fg-subtle');
+                this.lastTabBarChrome = '';
+            }
+            return;
+        }
+        const style = getComputedStyle(tabBar);
+        const bg = style.backgroundColor && style.backgroundColor !== 'rgba(0, 0, 0, 0)' && style.backgroundColor !== 'transparent'
+            ? style.backgroundColor : '';
+        const border = style.borderBottomColor && style.borderBottomWidth !== '0px' ? style.borderBottomColor : '';
+        const fg = style.color || '';
+        const sig = `${bg}|${border}|${fg}`;
+        if (sig === this.lastTabBarChrome) return;
+        this.lastTabBarChrome = sig;
+        if (bg) root.style.setProperty('--oneai-tabbar-bg', bg);
+        else root.style.removeProperty('--oneai-tabbar-bg');
+        if (border) root.style.setProperty('--oneai-tabbar-line', border);
+        else root.style.removeProperty('--oneai-tabbar-line');
+        if (fg) root.style.setProperty('--oneai-tabbar-fg', fg);
+        else root.style.removeProperty('--oneai-tabbar-fg');
+    }
+
+    private isLightColor(color?: string): boolean {
+        if (!color) return false;
+        const sample = (this.colorSampleCtx ??= document.createElement('canvas').getContext('2d'));
+        if (!sample) return false;
+        sample.fillStyle = '#000000';
+        sample.fillStyle = color;
+        sample.fillRect(0, 0, 1, 1);
+        const [red, green, blue] = sample.getImageData(0, 0, 1, 1).data;
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue > 140;
+    }
+
+    private collectTabs(tabs: readonly Tab[], out: Tab[] = []): Tab[] {
+        for (const tab of tabs) {
+            const children = tab.getAllTabs?.();
+            if (children?.length) {
+                for (const child of children) {
+                    if (!out.includes(child)) out.push(child);
+                }
+            } else if (!out.includes(tab)) {
+                out.push(tab);
+            }
+        }
+        return out;
+    }
+
+    private watchAndSyncTerminalThemes(): void {
+        const tabs = this.collectTabs(this.workspace.app.tabs);
+        const activeSet = new Set(tabs);
+        for (const [tab, sub] of this.watchedTerminalTabs) {
+            if (!activeSet.has(tab)) {
+                sub.unsubscribe();
+                this.watchedTerminalTabs.delete(tab);
+            }
+        }
+        for (const tab of tabs) {
+            if (this.watchedTerminalTabs.has(tab)) continue;
+            const sub = new RxSubscription();
+            if (tab.frontendReady$) sub.add(tab.frontendReady$.subscribe(() => this.scheduleTerminalThemeSync()));
+            if (tab.initialized$) sub.add(tab.initialized$.subscribe(() => this.scheduleTerminalThemeSync()));
+            if (tab.destroyed$) {
+                sub.add(tab.destroyed$.subscribe(() => {
+                    sub.unsubscribe();
+                    this.watchedTerminalTabs.delete(tab);
+                }));
+            }
+            this.watchedTerminalTabs.set(tab, sub);
+        }
+        this.syncTerminalThemes();
+    }
+
+    private scheduleTerminalThemeSync(): void {
+        if (this.terminalSyncTimer) clearTimeout(this.terminalSyncTimer);
+        this.terminalSyncTimer = setTimeout(() => {
+            this.terminalSyncTimer = undefined;
+            this.syncTerminalThemes();
+        }, 60);
+    }
+
+    private syncTerminalThemes(forceRestore = false): void {
+        const synced = forceRestore ? undefined : this.appearance.activeSyncedPalette();
+        const colors = synced ? this.appearance.paletteColors(synced) : undefined;
+        const tabs = this.collectTabs(this.workspace.app.tabs);
+        for (const tab of tabs) {
+            const xterm = tab.frontend?.xterm;
+            const options = xterm?.options;
+            if (!xterm || !options) continue;
+            const current = options.theme ?? {};
+            if (colors) {
+                const captureAnsi = (source: Record<string, string | undefined>): TerminalAnsiPalette => {
+                    const map: TerminalAnsiPalette = {};
+                    for (const key of terminalAnsiKeys) map[key] = source[key];
+                    return map;
+                };
+                let saved = this.savedXtermThemes.get(xterm);
+                if (!saved) {
+                    saved = {
+                        background: current.background,
+                        foreground: current.foreground,
+                        cursor: current.cursor,
+                        selectionBackground: current.selectionBackground,
+                        ansi: captureAnsi(current as Record<string, string | undefined>),
+                    };
+                    this.savedXtermThemes.set(xterm, saved);
+                } else if (current.background && current.background !== saved.appliedBg) {
+                    saved.background = current.background;
+                    saved.foreground = current.foreground;
+                    saved.cursor = current.cursor;
+                    saved.selectionBackground = current.selectionBackground;
+                    saved.ansi = captureAnsi(current as Record<string, string | undefined>);
+                    saved.appliedAnsiId = undefined;
+                }
+                const polarityChanged = Boolean(saved.background && this.isLightColor(saved.background) !== (colors.mode === 'light'));
+                const targetCursor = polarityChanged ? colors.accent : saved.cursor;
+                const targetSelection = polarityChanged ? colors.selected : saved.selectionBackground;
+                const targetAnsiId = colors.ansi ? colors.id : undefined;
+                if (current.background === colors.canvas
+                    && current.foreground === colors.fg
+                    && current.cursor === targetCursor
+                    && current.selectionBackground === targetSelection
+                    && saved.appliedAnsiId === targetAnsiId) {
+                    saved.appliedBg = colors.canvas;
+                    saved.appliedFg = colors.fg;
+                    continue;
+                }
+                const nextTheme: Record<string, any> = { ...current, background: colors.canvas, foreground: colors.fg };
+                if (targetCursor !== undefined) nextTheme.cursor = targetCursor;
+                if (targetSelection !== undefined) nextTheme.selectionBackground = targetSelection;
+                if (colors.ansi) {
+                    for (const key of terminalAnsiKeys) {
+                        const val = colors.ansi[key];
+                        if (val !== undefined) nextTheme[key] = val;
+                    }
+                } else if (saved.appliedAnsiId) {
+                    for (const key of terminalAnsiKeys) {
+                        const orig = saved.ansi[key];
+                        if (orig !== undefined) nextTheme[key] = orig;
+                        else delete nextTheme[key];
+                    }
+                }
+                try { options.theme = nextTheme; } catch { /* Ignore readonly xterm options proxy. */ }
+                saved.appliedBg = colors.canvas;
+                saved.appliedFg = colors.fg;
+                saved.appliedAnsiId = targetAnsiId;
+            } else {
+                const saved = this.savedXtermThemes.get(xterm);
+                if (!saved) continue;
+                const restored: Record<string, any> = { ...current };
+                if (saved.background !== undefined) restored.background = saved.background;
+                else delete restored.background;
+                if (saved.foreground !== undefined) restored.foreground = saved.foreground;
+                else delete restored.foreground;
+                if (saved.cursor !== undefined) restored.cursor = saved.cursor;
+                else delete restored.cursor;
+                if (saved.selectionBackground !== undefined) restored.selectionBackground = saved.selectionBackground;
+                else delete restored.selectionBackground;
+                if (saved.appliedAnsiId) {
+                    for (const key of terminalAnsiKeys) {
+                        const orig = saved.ansi[key];
+                        if (orig !== undefined) restored[key] = orig;
+                        else delete restored[key];
+                    }
+                }
+                try { options.theme = restored; } catch { /* Ignore readonly xterm options proxy. */ }
+                this.savedXtermThemes.delete(xterm);
+            }
+        }
+    }
 
     private updateHostColors(): void {
         const css = getComputedStyle(document.documentElement);
@@ -208,6 +442,7 @@ class WorkbenchLayout implements OnDestroy {
             this.lastHostColorCss = cssText;
             if (this.hostColors) this.hostColors.textContent = cssText;
         }
+        this.syncHostTabBarColors();
     }
 
     private syncLayoutObservers(root: Element, window: Element | null, main: Element | null): void {
@@ -261,17 +496,35 @@ class WorkbenchLayout implements OnDestroy {
             this.alignment = window ? { window, tabBar, status } : undefined;
             if (window instanceof HTMLElement && tabBar && tabsOnTop) {
                 const align = () => {
-                    const bottom = Math.round((status ?? tabBar).getBoundingClientRect().bottom);
-                    const headerHeight = `${Math.max(0, Math.round(bottom - window.getBoundingClientRect().top))}px`;
-                    const historyTop = `${bottom}px`;
+                    const winRect = window.getBoundingClientRect();
+                    const tabRect = tabBar.getBoundingClientRect();
+                    const statusRect = status?.getBoundingClientRect();
+                    const headerHeight = `${Math.max(32, Math.round(tabRect.bottom - winRect.top))}px`;
+                    const headerPadTop = `${Math.max(0, Math.round(tabRect.top - winRect.top))}px`;
+                    const statusHeight = `${statusRect && statusRect.height > 0 ? Math.round(statusRect.height) : 36}px`;
+                    const historyTop = `${Math.max(32, Math.round((statusRect && statusRect.height > 0 ? statusRect : tabRect).bottom))}px`;
+                    const historyBottom = '0px';
                     if (headerHeight !== this.lastHeaderHeight) {
                         this.lastHeaderHeight = headerHeight;
                         window.style.setProperty('--oneai-header-height', headerHeight);
+                    }
+                    if (headerPadTop !== this.lastHeaderPadTop) {
+                        this.lastHeaderPadTop = headerPadTop;
+                        window.style.setProperty('--oneai-header-pad-top', headerPadTop);
+                    }
+                    if (statusHeight !== this.lastStatusHeight) {
+                        this.lastStatusHeight = statusHeight;
+                        window.style.setProperty('--oneai-status-height', statusHeight);
                     }
                     if (historyTop !== this.lastHistoryTop) {
                         this.lastHistoryTop = historyTop;
                         (root as HTMLElement).style.setProperty('--oneai-history-top', historyTop);
                     }
+                    if (historyBottom !== this.lastHistoryBottom) {
+                        this.lastHistoryBottom = historyBottom;
+                        (root as HTMLElement).style.setProperty('--oneai-history-bottom', historyBottom);
+                    }
+                    this.syncHostTabBarColors();
                 };
                 this.zone.runOutsideAngular(() => {
                     this.headerObserver = new ResizeObserver(align);
@@ -281,9 +534,15 @@ class WorkbenchLayout implements OnDestroy {
                 align();
             } else {
                 if (this.lastHeaderHeight && window instanceof HTMLElement) window.style.removeProperty('--oneai-header-height');
+                if (this.lastHeaderPadTop && window instanceof HTMLElement) window.style.removeProperty('--oneai-header-pad-top');
+                if (this.lastStatusHeight && window instanceof HTMLElement) window.style.removeProperty('--oneai-status-height');
                 if (this.lastHistoryTop) (root as HTMLElement).style.removeProperty('--oneai-history-top');
+                if (this.lastHistoryBottom) (root as HTMLElement).style.removeProperty('--oneai-history-bottom');
                 this.lastHeaderHeight = '';
+                this.lastHeaderPadTop = '';
+                this.lastStatusHeight = '';
                 this.lastHistoryTop = '';
+                this.lastHistoryBottom = '';
             }
         }
     }
@@ -317,13 +576,28 @@ class WorkbenchLayout implements OnDestroy {
         this.ready.unsubscribe();
         this.shortcuts.unsubscribe();
         this.theme?.unsubscribe();
+        this.tabsSync?.unsubscribe();
+        if (this.terminalSyncTimer) {
+            clearTimeout(this.terminalSyncTimer);
+            this.terminalSyncTimer = undefined;
+        }
+        for (const sub of this.watchedTerminalTabs.values()) sub.unsubscribe();
+        this.watchedTerminalTabs.clear();
+        this.syncTerminalThemes(true);
+        document.body?.removeAttribute('data-oneai-sync-tabby');
         const root = document.querySelector<HTMLElement>('app-root');
         root?.removeAttribute('data-oneai-theme');
+        root?.removeAttribute('data-oneai-sync-tabby');
         root?.style.removeProperty('--oneai-interface-font');
         root?.style.removeProperty('--oneai-interface-font-size');
         root?.style.removeProperty('--oneai-interface-letter-spacing');
         root?.style.removeProperty('--oneai-interface-word-spacing');
         root?.style.removeProperty('--oneai-history-top');
+        root?.style.removeProperty('--oneai-history-bottom');
+        root?.style.removeProperty('--oneai-tabbar-bg');
+        root?.style.removeProperty('--oneai-tabbar-line');
+        root?.style.removeProperty('--oneai-tabbar-fg');
+        root?.style.removeProperty('--oneai-tabbar-fg-subtle');
         this.observer?.disconnect();
         this.observer = undefined;
         this.observedLayout = undefined;

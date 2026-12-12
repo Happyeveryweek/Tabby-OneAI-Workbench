@@ -78,7 +78,7 @@ export interface SessionDetails {
 
 export interface SessionPrompt { text: string; at?: number; }
 
-const abortTextPattern = /^(?:(?:[│┃▌⎿✖✗×!●•]\s*)*(?:error|api\s*error)\s*[:：]\s*)?(?:\[?\s*(?:operation\s+aborted|request\s+(?:was\s+)?aborted|request\s+interrupted(?:\s+by\s+user(?:\s+for\s+tool\s+use)?)?|interrupted(?:\s+by\s+user)?|user\s+(?:aborted|cancell?ed|interrupted)|(?:turn|execution|stream)\s+(?:aborted|cancell?ed|interrupted)|cancell?ed(?:\s+by\s+user)?|aborted(?:\s+by\s+user)?|aborted|client\s+cancelled|messageabortederror|aborterror)\s*\]?)(?:[.!。]|$)/i;
+const abortTextPattern = /^(?:(?:[│┃▌⎿✖✗×!●•■▪]\s*)*(?:error|api\s*error)\s*[:：]\s*|(?:[│┃▌⎿✖✗×!●•■▪]\s+))?(?:\[?\s*(?:operation\s+aborted|request\s+(?:was\s+)?aborted|request\s+interrupted(?:\s+by\s+user(?:\s+for\s+tool\s+use)?)?|conversation\s+interrupted(?:\s*[-–—]\s*use\s+\/feedback\b.*)?|interrupted(?:\s+by\s+user)?|user\s+(?:aborted|cancell?ed|interrupted)|(?:turn|execution|stream)\s+(?:aborted|cancell?ed|interrupted)|cancell?ed(?:\s+by\s+user)?|aborted(?:\s+by\s+user)?|aborted|client\s+cancelled|messageabortederror|aborterror)\s*\]?)(?:[.!。]|$)/i;
 
 export function isAbortMessage(value: unknown): boolean {
     return typeof value === 'string' && abortTextPattern.test(value.trim());
