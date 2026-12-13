@@ -4,17 +4,16 @@ import { Subject } from 'rxjs';
 import type { Subscription } from 'rxjs';
 import { BaseTabComponent } from './host';
 import type { Tab } from './host';
-import { distributions, environment, terminalCommand } from './commands';
-import type { GitStatus, Project } from './commands';
+import { distributions, environment, resolveNativeTabContext, terminalCommand } from './commands';
+import type { GitStatus, NativeTabContext, Project } from './commands';
 import { cliBrand, supportedCli, terminalIconSource } from './cli-icons';
 import { WorkbenchI18n } from './i18n';
 import { statusDisplay, taskStatusLabel, WorkspaceService } from './workspace';
 import type { DiscoveredProject, ProjectCandidateReport, Task } from './workspace';
 import { defaultAccount } from './codex';
 import type { HistoryEntry } from './codex';
-import type { Quota, QuotaPool, QuotaWindow } from './codex-data';
-
-const pluginVersion = (require('../package.json') as { version: string }).version;
+import { formatThroughputTps } from './codex-data';
+import type { Quota, QuotaPool, QuotaWindow, ThroughputMetric } from './codex-data';
 
 @Injectable()
 export class WorkbenchNavigation {
@@ -136,8 +135,7 @@ const theme = `
             font:var(--oneai-size-caption) var(--oneai-mono-font,Consolas,monospace); color:var(--oneai-purple); }
         .fused-branch svg { width:11px!important; height:11px!important; display:block; flex:none; opacity:.85; }
         .fused-dirty { color:var(--oneai-amber); margin-inline-start:1px; flex:none; }
-        .fused-brand-quiet { font-size:var(--oneai-size-meta); font-weight:600; letter-spacing:.01em;
-            color:var(--oneai-tabbar-fg-subtle,var(--palette-fg-subtle,inherit)); opacity:.85; }
+        .fused-native { font-weight:600; color:var(--oneai-tabbar-fg-subtle,var(--palette-fg-subtle,inherit)); min-width:0; }
         .rail header { padding:0; justify-content:center }
         .rail .fused-header { flex:none; justify-content:center; }
 
@@ -550,14 +548,14 @@ const theme = `
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
                     </button>
                     <div *ngIf="!small" class="fused-context">
-                        <ng-container *ngIf="activeHeaderProject as proj; else quietBrand">
+                        <ng-container *ngIf="activeHeaderProject as proj; else nativeHeaderLabel">
                             <span class="fused-project ellipsis" [title]="proj.name + ' · ' + environment(proj) + ' · ' + proj.directory">{{ proj.name }}</span>
                             <span class="fused-branch" *ngIf="workspace.branches.get(proj.id) as branch" [title]="branchTitle(proj, branch)">
                                 <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4v8M12 5c0 3-1 4.5-4 4.5H4"/><circle cx="4" cy="2.5" r="1.5"/><circle cx="4" cy="13.5" r="1.5"/><circle cx="12" cy="3.5" r="1.5"/></svg><span class="ellipsis">{{ branch }}</span><span *ngIf="hasProjectGitActivity(proj)" class="fused-dirty" aria-hidden="true">*</span>
                             </span>
                         </ng-container>
-                        <ng-template #quietBrand>
-                            <span class="fused-brand-quiet" [title]="i18n.text('AI 工作台', 'AI Workbench') + ' v' + version">OneAI</span>
+                        <ng-template #nativeHeaderLabel>
+                            <span *ngIf="activeNativeContext as native" class="fused-native ellipsis" [title]="native.tooltip">{{ native.headerLabel }}</span>
                         </ng-template>
                     </div>
                 </div>
@@ -1029,9 +1027,11 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
     readonly byValue = (_: number, value: string) => value;
     readonly byDiscoveredDir = (_: number, item: DiscoveredProject) => item.directory;
     readonly terminalIcon = terminalIconSource;
-    readonly version = pluginVersion;
     readonly cliBrand = cliBrand;
     private langSubscription?: Subscription;
+    private activeTabSubscription?: Subscription;
+    private activeTitleSubscription?: Subscription;
+    private activeFocusSubscription?: Subscription;
     private treeScrollDispose?: () => void;
 
     constructor(
@@ -1044,6 +1044,18 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
 
     ngOnInit(): void {
         this.langSubscription = this.i18n.changed$.subscribe(() => this.cdr.markForCheck());
+        const watchPane = (pane: Tab | null | undefined) => {
+            this.activeTitleSubscription?.unsubscribe();
+            this.activeTitleSubscription = pane?.frontend?.title$?.subscribe(() => this.zone.run(() => this.cdr.markForCheck()));
+            this.cdr.markForCheck();
+        };
+        const watchTab = (tab: Tab | null | undefined) => {
+            this.activeFocusSubscription?.unsubscribe();
+            this.activeFocusSubscription = tab?.focusChanged$?.subscribe(child => this.zone.run(() => watchPane(child)));
+            watchPane(tab?.getFocusedTab?.() ?? tab);
+        };
+        watchTab(this.workspace.app.activeTab);
+        this.activeTabSubscription = this.workspace.app.activeTabChange$.subscribe(tab => this.zone.run(() => watchTab(tab)));
     }
 
     ngAfterViewInit(): void {
@@ -1052,6 +1064,9 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
 
     ngOnDestroy(): void {
         this.langSubscription?.unsubscribe();
+        this.activeTabSubscription?.unsubscribe();
+        this.activeTitleSubscription?.unsubscribe();
+        this.activeFocusSubscription?.unsubscribe();
         this.treeScrollDispose?.();
         this.treeScrollDispose = undefined;
         if (this.preflightTimer) clearTimeout(this.preflightTimer);
@@ -1477,12 +1492,22 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
         if (session) this.navigation.open(page, session);
     }
 
+    get hasMultipleDistros(): boolean {
+        return new Set(this.workspace.projects.map(item => item.distro).filter(Boolean)).size > 1;
+    }
+
+    get activeNativeContext(): NativeTabContext | undefined {
+        if (this.workspace.selected) return undefined;
+        return resolveNativeTabContext(this.workspace.app.activeTab, this.workspace.projects, this.hasMultipleDistros);
+    }
+
     get activeHeaderProject(): Project | undefined {
-        return this.workspace.selected ? this.workspace.projectFor(this.workspace.selected) : undefined;
+        if (this.workspace.selected) return this.workspace.projectFor(this.workspace.selected);
+        return this.activeNativeContext?.project;
     }
 
     isActiveProject(project: Project): boolean {
-        return this.workspace.selected?.projectId === project.id;
+        return this.activeHeaderProject?.id === project.id;
     }
 
     isRunningProject(project: Project): boolean {
@@ -2190,6 +2215,7 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
         if (this.isProjectFolded(project, index)) {
             this.workspace.folded.delete(project.id);
             this.workspace.unfolded.add(project.id);
+            void this.workspace.refreshProjectGit(project, 10_000);
         } else {
             this.workspace.unfolded.delete(project.id);
             this.workspace.folded.add(project.id);
@@ -2239,6 +2265,8 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
         .sb-status-pill .sb-cli-label { color:var(--palette-fg,var(--theme-fg,#e5edf5)); }
         .sb-status-pill .sb-dot-sep { color:var(--palette-fg,var(--theme-fg,#e5edf5)); opacity:.42; font-weight:400; }
         .sb-status-pill .sb-state-text { font-weight:600; }
+        .sb-status-pill .sb-tps { font:600 var(--oneai-size-small)/1 var(--oneai-mono-font,Consolas,monospace); font-variant-numeric:tabular-nums;
+            color:var(--palette-fg-muted,var(--theme-fg,#e5edf5)); opacity:.9; flex:none; }
         .sb-crumb { display:inline-flex; align-items:center; gap:5px; min-width:0; overflow:hidden;
             font-size:var(--oneai-size-caption); color:var(--palette-fg-subtle,inherit); white-space:nowrap; }
         .origin-project { color:var(--palette-fg-muted,inherit); opacity:.88; max-width:14em; }
@@ -2362,13 +2390,17 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
         <div class="bar-wrap"><div class="bar" [attr.aria-label]="i18n.text('任务状态栏', 'Task status bar')">
             <ng-container *ngIf="workspace.selected as task; else nativeShellBar">
                 <div class="status-left">
-                    <span class="sb-status-pill" [ngClass]="statusDisplay(task)" [title]="(cliBrand(task.executable)?.name || task.executable) + ' · ' + taskStatusLabel(task) + ' · ' + task.name">
+                    <span class="sb-status-pill" [ngClass]="statusDisplay(task)" [title]="statusPillTitle(task)">
                         <span *ngIf="isRunningTask(task); else statusStaticDot" class="state-spinner" [ngClass]="statusDisplay(task)" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
                         <ng-template #statusStaticDot><span class="dot" [ngClass]="statusDisplay(task)" aria-hidden="true"></span></ng-template>
                         <img *ngIf="cliBrand(task.executable) as cli" width="13" height="13" [src]="cli.source" [alt]="cli.name">
                         <span class="sb-cli-label">{{ cliBrand(task.executable)?.name || task.executable }}</span>
                         <span class="sb-dot-sep" aria-hidden="true">·</span>
                         <span class="sb-state-text">{{ taskStatusLabel(task) }}</span>
+                        <ng-container *ngIf="liveTpsLabel(task) as tps">
+                            <span class="sb-dot-sep" aria-hidden="true">·</span>
+                            <span class="sb-tps">{{ tps }}</span>
+                        </ng-container>
                     </span>
                     <span class="sb-crumb" *ngIf="workspace.projectFor(task) as project" [title]="(task.directory || project.directory) + ' · ' + environment(project)">
                         <span class="origin-project ellipsis">{{ project.name }}</span>
@@ -2388,15 +2420,15 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
                         <span *ngIf="quotaPoolBadge(task.detail?.quota) as poolTag" class="pool-tag">{{ poolTag }}</span>
                         <ng-container *ngIf="hasQuotaWindow(task.detail?.quota, 'fiveHour')">
                             <span class="metric-label">5h</span>
-                            <span class="mini-bar" aria-hidden="true"><span class="mini-bar-fill" [ngClass]="tone(task.detail?.quota,'fiveHour')" [style.width.%]="usedPercentNum(task.detail?.quota,'fiveHour')"></span></span>
-                            <strong [class]="tone(task.detail?.quota,'fiveHour')">{{ usedPercentage(task.detail?.quota,'fiveHour') }}</strong>
+                            <span class="mini-bar" aria-hidden="true"><span class="mini-bar-fill" [ngClass]="tone(task.detail?.quota,'fiveHour')" [style.width.%]="remainingPercentNum(task.detail?.quota,'fiveHour')"></span></span>
+                            <strong [class]="tone(task.detail?.quota,'fiveHour')">{{ percentage(task.detail?.quota,'fiveHour') }}</strong>
                             <span class="reset-in" *ngIf="compactResetIn(task.detail?.quota,'fiveHour', task.refreshing) as reset">{{ reset }}</span>
                         </ng-container>
                         <span *ngIf="hasQuotaWindow(task.detail?.quota, 'fiveHour') && hasQuotaWindow(task.detail?.quota, 'weekly')" class="sb-inline-dot" aria-hidden="true">·</span>
                         <ng-container *ngIf="hasQuotaWindow(task.detail?.quota, 'weekly')">
                             <span class="metric-label">7d</span>
-                            <span class="mini-bar" aria-hidden="true"><span class="mini-bar-fill" [ngClass]="tone(task.detail?.quota,'weekly')" [style.width.%]="usedPercentNum(task.detail?.quota,'weekly')"></span></span>
-                            <strong [class]="tone(task.detail?.quota,'weekly')">{{ usedPercentage(task.detail?.quota,'weekly') }}</strong>
+                            <span class="mini-bar" aria-hidden="true"><span class="mini-bar-fill" [ngClass]="tone(task.detail?.quota,'weekly')" [style.width.%]="remainingPercentNum(task.detail?.quota,'weekly')"></span></span>
+                            <strong [class]="tone(task.detail?.quota,'weekly')">{{ percentage(task.detail?.quota,'weekly') }}</strong>
                             <span class="reset-in" *ngIf="compactResetIn(task.detail?.quota,'weekly', task.refreshing) as reset">{{ reset }}</span>
                         </ng-container>
                     </button>
@@ -2421,16 +2453,23 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
                 </div>
             </ng-container>
             <ng-template #nativeShellBar>
-                <div class="status-left">
-                    <span class="sb-status-pill ready">
+                <div class="status-left" *ngIf="nativeContext as native">
+                    <span class="sb-status-pill ready" [title]="native.tooltip">
                         <span class="dot ready" aria-hidden="true"></span>
-                        <span class="sb-cli-label">Terminal</span>
+                        <span class="sb-cli-label">{{ native.kind }}</span>
                         <span class="sb-dot-sep" aria-hidden="true">·</span>
                         <span class="sb-state-text">Ready</span>
                     </span>
-                    <span class="sb-crumb" *ngIf="activeNativeTabName as nativeName">
-                        <span class="origin-project ellipsis">{{ nativeName }}</span>
+                    <span class="sb-crumb" *ngIf="native.project as project; else nativeDetailCrumb" [title]="native.tooltip">
+                        <span class="origin-project ellipsis">{{ project.name }}</span>
+                        <span class="origin-sep">/</span>
+                        <span class="origin-runtime" [class.wsl]="project.distro || native.isWsl">{{ native.runtimeTag || (project.distro ? (hasMultipleDistros ? 'WSL · ' + project.distro : 'WSL') : 'PS7') }}</span>
                     </span>
+                    <ng-template #nativeDetailCrumb>
+                        <span class="sb-crumb" *ngIf="native.detail as detail" [title]="native.tooltip">
+                            <span class="origin-project ellipsis">{{ detail }}</span>
+                        </span>
+                    </ng-template>
                 </div>
             </ng-template>
         </div></div>
@@ -2476,31 +2515,31 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
                         <div class="qp-window-top">
                             <span class="qp-window-left">
                                 <span class="qp-window-label">{{ i18n.text('5 小时窗口', '5h Window') }}</span>
-                                <strong [class]="windowTone(task.detail?.quota, w5, 'fiveHour')">{{ windowUsedHeadline(task.detail?.quota, w5, 'fiveHour') }}</strong>
-                                <span *ngIf="windowRemainingSub(task.detail?.quota, w5, 'fiveHour') as rem" class="qp-used">{{ rem }}</span>
+                                <strong [class]="windowTone(task.detail?.quota, w5, 'fiveHour')">{{ windowRemainingText(task.detail?.quota, w5, 'fiveHour') }}</strong>
+                                <span *ngIf="windowUsedText(task.detail?.quota, w5, 'fiveHour') as used" class="qp-used">{{ used }}</span>
                             </span>
                             <span class="qp-window-reset">{{ windowResetDetail(task.detail?.quota, w5, 'fiveHour', task.refreshing) }}</span>
                         </div>
                         <div class="qp-bar">
-                            <span class="qp-bar-fill" [ngClass]="windowTone(task.detail?.quota, w5, 'fiveHour')" [style.width.%]="windowUsedPercentNum(task.detail?.quota, w5, 'fiveHour')"></span>
+                            <span class="qp-bar-fill" [ngClass]="windowTone(task.detail?.quota, w5, 'fiveHour')" [style.width.%]="windowPercentNum(task.detail?.quota, w5, 'fiveHour')"></span>
                         </div>
                     </div>
                     <div *ngIf="pool.weekly as w7" class="qp-window">
                         <div class="qp-window-top">
                             <span class="qp-window-left">
                                 <span class="qp-window-label">{{ i18n.text('7 天周额度', '7d Weekly') }}</span>
-                                <strong [class]="windowTone(task.detail?.quota, w7, 'weekly')">{{ windowUsedHeadline(task.detail?.quota, w7, 'weekly') }}</strong>
-                                <span *ngIf="windowRemainingSub(task.detail?.quota, w7, 'weekly') as rem" class="qp-used">{{ rem }}</span>
+                                <strong [class]="windowTone(task.detail?.quota, w7, 'weekly')">{{ windowRemainingText(task.detail?.quota, w7, 'weekly') }}</strong>
+                                <span *ngIf="windowUsedText(task.detail?.quota, w7, 'weekly') as used" class="qp-used">{{ used }}</span>
                             </span>
                             <span class="qp-window-reset">{{ windowResetDetail(task.detail?.quota, w7, 'weekly', task.refreshing) }}</span>
                         </div>
                         <div class="qp-bar">
-                            <span class="qp-bar-fill" [ngClass]="windowTone(task.detail?.quota, w7, 'weekly')" [style.width.%]="windowUsedPercentNum(task.detail?.quota, w7, 'weekly')"></span>
+                            <span class="qp-bar-fill" [ngClass]="windowTone(task.detail?.quota, w7, 'weekly')" [style.width.%]="windowPercentNum(task.detail?.quota, w7, 'weekly')"></span>
                         </div>
                     </div>
                 </div>
 
-                <div *ngIf="hasModel(task) || hasContext(task)" class="qp-section">
+                <div *ngIf="hasModel(task) || hasContext(task) || hasThroughput(task)" class="qp-section">
                     <div class="qp-section-head">
                         <strong>{{ i18n.text('当前模型与上下文', 'Model & Context') }}</strong>
                         <span class="qp-meta">{{ task.detail?.model }}{{ task.detail?.effort ? ' · ' + task.detail?.effort : '' }}</span>
@@ -2508,13 +2547,24 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
                     <div *ngIf="hasContext(task)" class="qp-window">
                         <div class="qp-window-top">
                             <span class="qp-window-left">
-                                <span class="qp-window-label">{{ i18n.text('上下文占用', 'Context') }}</span>
-                                <strong class="context-val" [ngClass]="contextTone(task)">{{ contextUsage(task) }}</strong>
+                                <span class="qp-window-label">{{ i18n.text('上下文占用', 'Context Used') }}</span>
+                                <strong class="context-val" [ngClass]="contextTone(task)">{{ contextUsedHeadline(task) }}</strong>
+                                <span *ngIf="contextRemainingSub(task) as rem" class="qp-used">{{ rem }}</span>
                             </span>
                             <span class="qp-window-reset">{{ contextExactText(task) }}</span>
                         </div>
                         <div *ngIf="contextPercent(task) !== undefined" class="qp-bar">
                             <span class="qp-bar-fill ctx" [ngClass]="contextTone(task)" [style.width.%]="contextPercent(task)"></span>
+                        </div>
+                    </div>
+                    <div *ngIf="task.detail?.throughput as tp" class="qp-window">
+                        <div class="qp-window-top">
+                            <span class="qp-window-left">
+                                <span class="qp-window-label">{{ i18n.text('生成速度', 'Throughput') }}</span>
+                                <strong class="context-val">{{ throughputFullLabel(tp) }}</strong>
+                                <span class="qp-used">{{ throughputModeLabel(tp) }}</span>
+                            </span>
+                            <span *ngIf="throughputDetailText(tp) as tpDetail" class="qp-window-reset">{{ tpDetail }}</span>
                         </div>
                     </div>
                 </div>
@@ -2594,12 +2644,45 @@ export class StatusComponent implements OnInit, OnDestroy {
         const state = statusDisplay(task);
         return state === 'working' || state === 'running';
     }
+
+    hasThroughput(task: Task): boolean {
+        const tp = task.detail?.throughput;
+        return Boolean(tp && Number.isFinite(tp.tps) && tp.tps > 0);
+    }
+
+    liveTpsLabel(task: Task): string {
+        const tp = task.detail?.throughput;
+        if (!tp || !Number.isFinite(tp.tps) || tp.tps <= 0) return '';
+        return formatThroughputTps(tp.tps);
+    }
+
+    throughputFullLabel(tp: ThroughputMetric): string {
+        return `${tp.tps.toFixed(1)} tok/s`;
+    }
+
+    throughputModeLabel(tp: ThroughputMetric): string {
+        if (tp.mode === 'api') return this.i18n.text('纯 API 耗时', 'API time');
+        if (tp.mode === 'stream') return this.i18n.text('实时窗口', 'Live window');
+        return this.i18n.text('单步均速', 'Last step');
+    }
+
+    throughputDetailText(tp: ThroughputMetric): string {
+        if (!tp.outputTokens || !tp.durationMs) return '';
+        const sec = tp.durationMs >= 10_000 ? `${Math.round(tp.durationMs / 1000)}s` : `${(tp.durationMs / 1000).toFixed(1)}s`;
+        return `${this.format.format(tp.outputTokens)} tok / ${sec}`;
+    }
+
+    statusPillTitle(task: Task): string {
+        const base = `${cliBrand(task.executable)?.name || task.executable} · ${taskStatusLabel(task)} · ${task.name}`;
+        const tp = task.detail?.throughput;
+        if (!tp || !Number.isFinite(tp.tps) || tp.tps <= 0) return base;
+        return `${base} · ${this.throughputFullLabel(tp)}（${this.throughputModeLabel(tp)}）`;
+    }
     readonly cliBrand = cliBrand;
     readonly environment = environment;
-    get activeNativeTabName(): string {
-        const active = this.workspace.app.activeTab;
-        const focused = active?.getFocusedTab?.() ?? active;
-        return focused?.profile?.name || '';
+    get nativeContext(): NativeTabContext | undefined {
+        if (this.workspace.selected) return undefined;
+        return resolveNativeTabContext(this.workspace.app.activeTab, this.workspace.projects, this.hasMultipleDistros);
     }
 
     get hasMultipleDistros(): boolean {
@@ -2607,6 +2690,9 @@ export class StatusComponent implements OnInit, OnDestroy {
     }
     private readonly format = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
     private langSubscription?: Subscription;
+    private activeTabSubscription?: Subscription;
+    private activeTitleSubscription?: Subscription;
+    private activeFocusSubscription?: Subscription;
     private tickTimer?: ReturnType<typeof setInterval>;
     private onVisibility?: () => void;
     quotaOpen = false;
@@ -2625,6 +2711,18 @@ export class StatusComponent implements OnInit, OnDestroy {
 
     ngOnInit(): void {
         this.langSubscription = this.i18n.changed$.subscribe(() => this.cdr.markForCheck());
+        const watchPane = (pane: Tab | null | undefined) => {
+            this.activeTitleSubscription?.unsubscribe();
+            this.activeTitleSubscription = pane?.frontend?.title$?.subscribe(() => this.zone.run(() => this.cdr.markForCheck()));
+            this.cdr.markForCheck();
+        };
+        const watchTab = (tab: Tab | null | undefined) => {
+            this.activeFocusSubscription?.unsubscribe();
+            this.activeFocusSubscription = tab?.focusChanged$?.subscribe(child => this.zone.run(() => watchPane(child)));
+            watchPane(tab?.getFocusedTab?.() ?? tab);
+        };
+        watchTab(this.workspace.app.activeTab);
+        this.activeTabSubscription = this.workspace.app.activeTabChange$.subscribe(tab => this.zone.run(() => watchTab(tab)));
         this.zone.runOutsideAngular(() => {
             this.tickTimer = setInterval(() => {
                 if (typeof document !== 'undefined' && document.hidden) return;
@@ -2645,6 +2743,9 @@ export class StatusComponent implements OnInit, OnDestroy {
 
     ngOnDestroy(): void {
         this.langSubscription?.unsubscribe();
+        this.activeTabSubscription?.unsubscribe();
+        this.activeTitleSubscription?.unsubscribe();
+        this.activeFocusSubscription?.unsubscribe();
         if (this.tickTimer) clearInterval(this.tickTimer);
         if (this.onVisibility && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
             document.removeEventListener('visibilitychange', this.onVisibility);
@@ -2912,10 +3013,28 @@ export class StatusComponent implements OnInit, OnDestroy {
         return undefined;
     }
 
+    contextRemainingPercent(task: Task): number | undefined {
+        const used = this.contextPercent(task);
+        if (used === undefined) return undefined;
+        return Math.round(Math.min(100, Math.max(0, 100 - used)) * 10) / 10;
+    }
+
     contextTone(task: Task): string {
         const pct = this.contextPercent(task);
         if (pct === undefined) return '';
         return pct >= 80 ? 'danger' : pct >= 55 ? 'warn' : '';
+    }
+
+    contextUsedHeadline(task: Task): string {
+        const used = this.contextPercent(task);
+        if (used !== undefined) return this.i18n.text(`已用 ${used}%`, `${used}% used`);
+        return this.contextUsage(task);
+    }
+
+    contextRemainingSub(task: Task): string {
+        const rem = this.contextRemainingPercent(task);
+        if (rem === undefined) return '';
+        return this.i18n.text(`剩 ${rem}%`, `${rem}% left`);
     }
 
     contextUsage(task: Task): string {
@@ -2928,15 +3047,27 @@ export class StatusComponent implements OnInit, OnDestroy {
 
     contextTitle(task: Task): string {
         const context = task.detail?.context;
-        if (context?.tokens === undefined) {
-            const pct = this.contextPercent(task);
-            if (pct === undefined) return task.detail?.model ?? '';
-            return context?.window
-                ? `${pct}% of ${this.format.format(context.window)} context in use`
-                : `${pct}% of context in use`;
+        const used = this.contextPercent(task);
+        const rem = this.contextRemainingPercent(task);
+        const exact = this.contextExactText(task);
+        if (used !== undefined && rem !== undefined) {
+            return this.i18n.text(
+                `上下文已用 ${used}% · 剩 ${rem}%${exact ? `（${exact}）` : ''}`,
+                `Context ${used}% used · ${rem}% left${exact ? ` (${exact})` : ''}`,
+            );
         }
-        return context.window ? `${this.format.format(context.tokens)} / ${this.format.format(context.window)} tokens in use`
-            : `${this.format.format(context.tokens)} tokens in use`;
+        if (context?.tokens !== undefined) {
+            return context.window
+                ? `${this.format.format(context.tokens)} / ${this.format.format(context.window)} tokens`
+                : `${this.format.format(context.tokens)} tokens`;
+        }
+        return task.detail?.model ?? '';
+    }
+
+    remainingPercentNum(quota: Quota | undefined, key: 'fiveHour' | 'weekly'): number {
+        const window = this.freshWindow(quota, key);
+        if (!window) return 0;
+        return Math.round(Math.min(100, Math.max(0, window.remaining)) * 10) / 10;
     }
 
     percentage(quota: Quota | undefined, key: 'fiveHour' | 'weekly'): string {
@@ -2981,11 +3112,11 @@ export class StatusComponent implements OnInit, OnDestroy {
             const w = this.freshWindow(q, key);
             if (!w) return;
             const used = Math.round(Math.min(100, Math.max(0, 100 - w.remaining)) * 10) / 10;
-            parts.push(this.i18n.text(`${label} 已用 ${used}% · 剩 ${w.remaining}%`, `${label} ${used}% used · ${w.remaining}% left`));
+            parts.push(this.i18n.text(`${label} 剩 ${w.remaining}% · 已用 ${used}%`, `${label} ${w.remaining}% left · ${used}% used`));
         };
         fmt('5h', 'fiveHour');
         fmt('7d', 'weekly');
-        parts.push(this.i18n.text('点击展开详情（实心 = 已用，空心 = 剩余）', 'Click for details (solid = used, hollow = left)'));
+        parts.push(this.i18n.text('点击展开详情（实心 = 剩余，空心 = 已用）', 'Click for details (solid = left, hollow = used)'));
         return parts.join(' · ');
     }
 

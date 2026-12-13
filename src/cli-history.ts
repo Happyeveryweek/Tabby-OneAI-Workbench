@@ -6,8 +6,8 @@ import { posix, win32 } from 'node:path';
 import { promisify } from 'node:util';
 import { localReadPath, readCliOutput } from './commands';
 import type { Project } from './commands';
-import { clip, isAbortMessage, json, jsonLines, sessionIdPattern } from './codex-data';
-import type { SessionDetails, SessionPrompt, UsageEntry } from './codex-data';
+import { clip, isAbortMessage, json, jsonLines, roundThroughput, sessionIdPattern } from './codex-data';
+import type { SessionDetails, SessionPrompt, ThroughputMetric, UsageEntry } from './codex-data';
 import { withinProject } from './codex';
 import { CliDirectories } from './cli-directories';
 import type { CliDirectory } from './cli-directories';
@@ -254,7 +254,8 @@ function inferContextWindow(model: string | undefined): number | undefined {
     if (/claude-(?:3|4|sonnet|opus|haiku)/i.test(lower)) return 200_000;
     if (/grok-4/i.test(lower)) return 256_000;
     if (/grok-3|grok-2/i.test(lower)) return 131_072;
-    if (/gpt-5|codex/i.test(lower)) return 272_000;
+    if (/gpt-6(?:\.\d+)?-astra|gpt-6\.3/i.test(lower)) return 1_050_000;
+    if (/gpt-[56]|codex/i.test(lower)) return 272_000;
     if (/gpt-4\.1/i.test(lower)) return 1_000_000;
     if (/gpt-4o|o1|o3|o4|deepseek/i.test(lower)) return 128_000;
     return undefined;
@@ -1544,13 +1545,16 @@ export class CliHistory {
             const entries: UsageEntry[] = [];
             let lastTurnTokens = 0;
             let promptCount = 0;
+            let latestThroughput: ThroughputMetric | undefined;
             for (const msg of Array.isArray(data.messages) ? data.messages : []) {
                 const isUser = msg?.type === 'user' || msg?.role === 'user' || msg?.info?.role === 'user';
                 if (isUser && messageText(msg.text ?? msg.content ?? msg.parts)) promptCount++;
                 const isAssistant = msg?.type === 'assistant' || msg?.role === 'assistant' || msg?.info?.role === 'assistant';
                 const tok = msg?.tokens ?? msg?.info?.tokens;
                 if (!isAssistant || !tok) continue;
-                const date = when(msg?.time?.completed ?? msg?.time?.created ?? msg?.info?.time?.completed ?? msg?.info?.time?.created) ?? session.updatedAt;
+                const createdAt = when(msg?.time?.created ?? msg?.info?.time?.created);
+                const completedAt = when(msg?.time?.completed ?? msg?.info?.time?.completed);
+                const date = completedAt ?? createdAt ?? session.updatedAt;
                 const model = clip(msg?.model?.id ?? msg?.model ?? msg?.info?.modelID ?? info?.model?.id ?? info?.model) || 'opencode';
                 const input = tokens(tok.input) + tokens(tok.cache?.write);
                 const cachedRead = tokens(tok.cache?.read);
@@ -1559,6 +1563,15 @@ export class CliHistory {
                 if (turnTotal > 0) {
                     lastTurnTokens = turnTotal;
                     entries.push({ date, model, input, cached: cachedRead, output });
+                }
+                if (output >= 1 && createdAt !== undefined && completedAt !== undefined) {
+                    const durationMs = completedAt - createdAt;
+                    if (durationMs >= 500 && durationMs <= 1_800_000) {
+                        const tps = roundThroughput((output * 1000) / durationMs);
+                        if (tps !== undefined && (!latestThroughput || completedAt >= latestThroughput.updatedAt)) {
+                            latestThroughput = { tps, mode: 'step', updatedAt: completedAt, outputTokens: output, durationMs };
+                        }
+                    }
                 }
             }
             if (!entries.length && info?.tokens) {
@@ -1584,6 +1597,7 @@ export class CliHistory {
                 model: model === 'opencode' ? undefined : model,
                 effort,
                 tokens: totalTokens,
+                throughput: latestThroughput,
                 promptCount: promptCount || undefined,
                 hasError: (info?.outcome === 'failed' || info?.outcome === 'error')
                     && !isAbortMessage(info?.error?.name ?? info?.error?.message),

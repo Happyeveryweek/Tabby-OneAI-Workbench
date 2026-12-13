@@ -5,6 +5,7 @@ import type { CodexActivity } from './codex';
 export interface AgyStatus {
     detail: SessionDetails;
     activity?: CodexActivity;
+    toolUse?: boolean;
     sessionId?: string;
     transcript?: string;
 }
@@ -245,6 +246,7 @@ export function parseAgyStatus(text: string, now = Date.now()): AgyStatus | unde
     const cacheRead = count(ctx?.current_usage?.cache_read_input_tokens);
     const cacheCreate = count(ctx?.current_usage?.cache_creation_input_tokens);
     const costUsd = count(data.cost?.total_cost_usd ?? data.cost_usd);
+    const apiDurationMs = count(data.cost?.total_api_duration_ms ?? data.cost?.api_duration_ms);
     const window = count(ctx?.context_window_size) || undefined;
     const rawUsed = count(ctx?.used_percentage);
     const rawRemaining = count(ctx?.remaining_percentage);
@@ -273,7 +275,7 @@ export function parseAgyStatus(text: string, now = Date.now()): AgyStatus | unde
         : undefined;
     const quota = rawQuota ? agyQuotaForModel(rawQuota, modelIdentity) : undefined;
 
-    const liveUsage: LiveUsageBreakdown | undefined = (input !== undefined || output !== undefined || cacheRead !== undefined || costUsd !== undefined)
+    const liveUsage: LiveUsageBreakdown | undefined = (input !== undefined || output !== undefined || cacheRead !== undefined || costUsd !== undefined || apiDurationMs !== undefined)
         ? {
             inputTokens: input,
             outputTokens: output,
@@ -281,6 +283,7 @@ export function parseAgyStatus(text: string, now = Date.now()): AgyStatus | unde
             cacheCreationTokens: cacheCreate,
             totalTokens: input === undefined && output === undefined ? undefined : (input ?? 0) + (output ?? 0),
             costUsd,
+            apiDurationMs,
         }
         : undefined;
 
@@ -325,6 +328,7 @@ export function parseAgyStatus(text: string, now = Date.now()): AgyStatus | unde
     const activity = confirmState ? 'confirm'
         : (['thinking', 'working', 'tool_use'].includes(agentState) || bgTasks > 0) ? 'working'
         : (['idle', 'ready', 'done', 'completed'].includes(agentState) || (!agentState && bgTasks === 0)) ? 'ready' : undefined;
+    const toolUse = agentState === 'tool_use' || (!['thinking', 'working'].includes(agentState) && bgTasks > 0);
     const rawSessionId = [data.conversation_id, data.session_id].find(value => typeof value === 'string' && value.trim())?.trim();
     const sessionId = rawSessionId && /^[a-zA-Z0-9._-]+$/.test(rawSessionId) ? rawSessionId : undefined;
     return {
@@ -337,6 +341,7 @@ export function parseAgyStatus(text: string, now = Date.now()): AgyStatus | unde
             tokens: input === undefined && output === undefined ? undefined : (input ?? 0) + (output ?? 0),
         },
         activity,
+        ...(toolUse ? { toolUse: true } : {}),
         sessionId,
     };
 }

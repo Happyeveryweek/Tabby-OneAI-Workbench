@@ -4,7 +4,7 @@ import { mkdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { win32, posix } from 'node:path';
 import { promisify } from 'node:util';
-import { cliIcon } from './cli-icons';
+import { cliBrand, cliIcon } from './cli-icons';
 import type { LocalProfile } from './host';
 import { t } from './i18n';
 
@@ -225,44 +225,74 @@ export function parseGitNumstat(output: string): { added: number; deleted: numbe
     return { added, deleted };
 }
 
-const gitStatusMarker = '---ONEAI-DIFF---';
-const gitProbeOptions = { timeout: 4000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 };
+export type GitProbeResult =
+    | { kind: 'ok'; status: GitStatus }
+    | { kind: 'not-repo' }
+    | { kind: 'error'; reason: string };
 
-export async function gitStatus(project: Project): Promise<GitStatus | undefined> {
+export function classifyGitProbeError(error: unknown): 'not-repo' | 'error' {
+    const err = error as { killed?: boolean; signal?: string; code?: string | number; stderr?: string | Buffer; stdout?: string | Buffer; message?: string } | null | undefined;
+    if (!err) return 'error';
+    if (err.killed || err.signal || err.code === 'ETIMEDOUT') return 'error';
+    const text = [
+        typeof err.stderr === 'string' ? err.stderr : Buffer.isBuffer(err.stderr) ? err.stderr.toString('utf8') : '',
+        typeof err.stdout === 'string' ? err.stdout : Buffer.isBuffer(err.stdout) ? err.stdout.toString('utf8') : '',
+        typeof err.message === 'string' ? err.message : '',
+    ].join('\n');
+    if (/maxBuffer/i.test(text)) return 'error';
+    if (/not a git repository/i.test(text)) return 'not-repo';
+    return 'error';
+}
+
+const gitStatusMarker = '---ONEAI-DIFF---';
+const gitSafeConfig = ['-c', 'safe.directory=*'];
+const gitProbeOptions = { timeout: 12000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 };
+
+export async function gitStatusProbe(project: Project): Promise<GitProbeResult> {
     try {
         if (project.distro) {
             const script = [
-                's=$(git --no-optional-locks status --porcelain=v1 -b 2>/dev/null) || exit 1',
+                "s=$(git -c 'safe.directory=*' --no-optional-locks status --porcelain=v1 -b 2>&1)",
+                'rc=$?',
+                'if [ "$rc" -ne 0 ]; then printf "%s\\n" "$s" >&2; exit "$rc"; fi',
                 'printf "%s\\n" "$s"',
-                `if [ "$(printf '%s\\n' "$s" | wc -l)" -gt 1 ]; then printf '%s\\n' '${gitStatusMarker}'; git --no-optional-locks diff --numstat HEAD 2>/dev/null || git --no-optional-locks diff --numstat 2>/dev/null || true; fi`,
+                `if [ "$(printf '%s\\n' "$s" | wc -l)" -gt 1 ]; then printf '%s\\n' '${gitStatusMarker}'; git -c 'safe.directory=*' --no-optional-locks diff --numstat HEAD 2>/dev/null || git -c 'safe.directory=*' --no-optional-locks diff --numstat 2>/dev/null || true; fi`,
             ].join('; ');
             const { stdout } = await exec(wsl, linuxArgs(project, 'sh', ['-c', script]), gitProbeOptions);
             const [statusPart, diffPart = ''] = stdout.split(gitStatusMarker);
             const base = parseGitPorcelain(statusPart);
-            if (!base.branch && !base.changed && !base.ahead && !base.behind) return undefined;
+            if (!base.branch && !base.changed && !base.ahead && !base.behind) return { kind: 'error', reason: 'empty-output' };
             const diff = base.changed > 0 ? parseGitNumstat(diffPart) : { added: 0, deleted: 0 };
-            return { ...base, ...diff };
+            return { kind: 'ok', status: { ...base, ...diff } };
         }
-        const { stdout } = await exec('git.exe', ['--no-optional-locks', 'status', '--porcelain=v1', '-b'], { ...gitProbeOptions, cwd: project.directory });
+        const { stdout } = await exec('git.exe', [...gitSafeConfig, '--no-optional-locks', 'status', '--porcelain=v1', '-b'], { ...gitProbeOptions, cwd: project.directory });
         const base = parseGitPorcelain(stdout);
-        if (!base.branch && !base.changed && !base.ahead && !base.behind) return undefined;
+        if (!base.branch && !base.changed && !base.ahead && !base.behind) return { kind: 'error', reason: 'empty-output' };
         let diff = { added: 0, deleted: 0 };
         if (base.changed > 0) {
-            const numstat = await exec('git.exe', ['--no-optional-locks', 'diff', '--numstat', 'HEAD'], { ...gitProbeOptions, cwd: project.directory })
-                .catch(() => exec('git.exe', ['--no-optional-locks', 'diff', '--numstat'], { ...gitProbeOptions, cwd: project.directory }))
+            const numstat = await exec('git.exe', [...gitSafeConfig, '--no-optional-locks', 'diff', '--numstat', 'HEAD'], { ...gitProbeOptions, cwd: project.directory })
+                .catch(() => exec('git.exe', [...gitSafeConfig, '--no-optional-locks', 'diff', '--numstat'], { ...gitProbeOptions, cwd: project.directory }))
                 .then(res => res.stdout)
                 .catch(() => '');
             diff = parseGitNumstat(numstat);
         }
-        return { ...base, ...diff };
-    } catch {
-        return undefined;
+        return { kind: 'ok', status: { ...base, ...diff } };
+    } catch (error) {
+        const kind = classifyGitProbeError(error);
+        if (kind === 'not-repo') return { kind: 'not-repo' };
+        const message = error instanceof Error ? error.message : String(error);
+        return { kind: 'error', reason: message.slice(0, 200) };
     }
+}
+
+export async function gitStatus(project: Project): Promise<GitStatus | undefined> {
+    const result = await gitStatusProbe(project);
+    return result.kind === 'ok' ? result.status : undefined;
 }
 
 export async function gitBranch(project: Project): Promise<string> {
     try {
-        const args = ['--no-optional-locks', 'branch', '--show-current'];
+        const args = [...gitSafeConfig, '--no-optional-locks', 'branch', '--show-current'];
         const { stdout } = project.distro
             ? await exec(wsl, linuxArgs(project, 'git', args), gitProbeOptions)
             : await exec('git.exe', args, { ...gitProbeOptions, cwd: project.directory });
@@ -306,6 +336,250 @@ export function profileFor(
         id: profilePrefix + id, type: 'local', name: title,
         icon: cliIcon(command.executable), color,
         disableDynamicTitle: true, behaviorOnSessionEnd, options: commandFor(project, command),
+    };
+}
+
+export interface NativeTabContext {
+    project?: Project;
+    kind: string;
+    headerLabel: string;
+    runtimeTag?: string;
+    isWsl?: boolean;
+    detail?: string;
+    tooltip: string;
+}
+
+const shellProfilePrefix = 'tabby-oneai-shell:';
+
+function stripQuotes(value: string): string {
+    const trimmed = value.trim();
+    if (trimmed.length >= 2 && ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))) {
+        return trimmed.slice(1, -1);
+    }
+    return trimmed;
+}
+
+function normalizeWinDir(value: string): string {
+    const cleaned = stripQuotes(value).replace(/^\\\\\?\\/, '').replace(/\//g, '\\').replace(/\\+$/, '');
+    return cleaned.length === 2 && cleaned[1] === ':' ? `${cleaned}\\` : cleaned;
+}
+
+function normalizePosixDir(value: string): string {
+    const cleaned = stripQuotes(value).replace(/\/+$/, '');
+    return cleaned || '/';
+}
+
+function parseArgValue(args: readonly string[], flags: readonly string[]): string | undefined {
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i];
+        if (flags.includes(arg) && i + 1 < args.length) return stripQuotes(args[i + 1]);
+        for (const flag of flags) {
+            if (arg.startsWith(`${flag}=`)) return stripQuotes(arg.slice(flag.length + 1));
+        }
+    }
+    return undefined;
+}
+
+function extractLivePosixPath(title: string): string | undefined {
+    const match = title.match(/(?:^|[\s:])(\/(?:[^\s]+)?)$/);
+    return match ? normalizePosixDir(match[1]) : undefined;
+}
+
+function extractLiveWinPath(title: string): string | undefined {
+    const match = title.match(/([A-Za-z]:\\[^|<>?"*\r\n]*)/);
+    return match ? normalizeWinDir(match[1].trim()) : undefined;
+}
+
+function extractWslDistroFromName(name: string): string | undefined {
+    const slash = name.match(/^WSL\s*[/·:-]\s*(.+)$/i);
+    if (slash) return slash[1].trim();
+    const paren = name.match(/^(.+?)\s*\(WSL\)$/i);
+    if (paren) return paren[1].trim();
+    return undefined;
+}
+
+function matchProjectByPath(
+    projects: readonly Project[],
+    candidatePath: string | undefined,
+    isWsl: boolean,
+    distro?: string,
+): Project | undefined {
+    if (!candidatePath) return undefined;
+    let best: Project | undefined;
+    let bestLen = -1;
+    if (isWsl) {
+        const target = normalizePosixDir(candidatePath);
+        for (const project of projects) {
+            if (!project.distro) continue;
+            if (distro && project.distro.toLowerCase() !== distro.toLowerCase()) continue;
+            const base = normalizePosixDir(project.directory);
+            const matches = base === '/' ? target.startsWith('/') : (target === base || target.startsWith(`${base}/`));
+            if (matches && base.length > bestLen) {
+                best = project;
+                bestLen = base.length;
+            }
+        }
+        return best;
+    }
+    const target = normalizeWinDir(candidatePath).toLowerCase();
+    for (const project of projects) {
+        if (project.distro) continue;
+        const base = normalizeWinDir(project.directory).toLowerCase();
+        const prefix = base.endsWith('\\') ? base : `${base}\\`;
+        if ((target === base || target.startsWith(prefix)) && base.length > bestLen) {
+            best = project;
+            bestLen = base.length;
+        }
+    }
+    return best;
+}
+
+type TabProfileLike = {
+    id?: string;
+    type?: string;
+    name?: string;
+    options?: Record<string, unknown>;
+};
+
+export function resolveNativeTabContext(
+    tab: {
+        title?: string;
+        customTitle?: string;
+        profile?: TabProfileLike;
+        session?: unknown;
+        getFocusedTab?: () => { title?: string; customTitle?: string; profile?: TabProfileLike; session?: unknown } | null;
+    } | null | undefined,
+    projects: readonly Project[],
+    hasMultipleDistros = false,
+): NativeTabContext | undefined {
+    const focused = tab?.getFocusedTab?.() ?? tab;
+    if (!focused) return undefined;
+    const profile = focused.profile;
+    if (!profile && !focused.session) return undefined;
+
+    const profileId = typeof profile?.id === 'string' ? profile.id : '';
+    const profileType = typeof profile?.type === 'string' ? profile.type.toLowerCase() : '';
+    const profileName = typeof profile?.name === 'string' ? profile.name.trim() : '';
+    const options = profile?.options;
+    const command = typeof options?.command === 'string' ? options.command.trim() : '';
+    const args = Array.isArray(options?.args) ? options.args.filter((item): item is string => typeof item === 'string') : [];
+    const cwd = typeof options?.cwd === 'string' ? options.cwd.trim() : '';
+    const tabTitle = (typeof focused.title === 'string' ? focused.title : '').trim();
+    const cmdBase = command ? win32.basename(command.replace(/\//g, '\\')).replace(/\.(exe|cmd|bat)$/i, '').toLowerCase() : '';
+
+    const shellProject = profileId.startsWith(shellProfilePrefix)
+        ? projects.find(item => item.id === profileId.slice(shellProfilePrefix.length))
+        : undefined;
+
+    if (profileType === 'ssh' || cmdBase === 'ssh') {
+        const host = typeof options?.host === 'string' ? options.host.trim() : '';
+        const user = typeof options?.user === 'string' ? options.user.trim() : '';
+        const target = user && host ? `${user}@${host}` : (host || profileName);
+        const cleanName = profileName && profileName.toLowerCase() !== 'ssh' ? profileName : '';
+        const headerLabel = cleanName ? `SSH · ${cleanName}` : (target ? `SSH · ${target}` : 'SSH');
+        const detail = target || cleanName || undefined;
+        return {
+            kind: 'SSH',
+            headerLabel,
+            runtimeTag: 'SSH',
+            detail,
+            tooltip: detail ? `SSH · ${detail}` : 'SSH',
+        };
+    }
+
+    if (profileType === 'serial' || profileType === 'telnet') {
+        const kind = profileType === 'serial' ? 'Serial' : 'Telnet';
+        const headerLabel = profileName || kind;
+        return {
+            kind,
+            headerLabel,
+            runtimeTag: kind,
+            detail: profileName && profileName !== kind ? profileName : undefined,
+            tooltip: headerLabel,
+        };
+    }
+
+    const isWsl = cmdBase === 'wsl' || profileType.includes('wsl') || Boolean(shellProject?.distro) || /\bwsl\b/i.test(profileName);
+    if (isWsl) {
+        const distro = parseArgValue(args, ['-d', '--distribution'])
+            || shellProject?.distro
+            || extractWslDistroFromName(profileName);
+        const wslCd = parseArgValue(args, ['--cd']);
+        const livePosix = extractLivePosixPath(tabTitle);
+        const candidatePath = livePosix || wslCd || (shellProject?.distro ? shellProject.directory : undefined);
+        const matched = matchProjectByPath(projects, livePosix, true, distro)
+            ?? shellProject
+            ?? matchProjectByPath(projects, wslCd, true, distro);
+        const runtimeTag = distro && hasMultipleDistros ? `WSL · ${distro}` : 'WSL';
+        const headerLabel = distro ? `WSL · ${distro}` : 'WSL';
+        const detail = candidatePath || distro || undefined;
+        return {
+            project: matched,
+            kind: 'WSL',
+            headerLabel,
+            runtimeTag,
+            isWsl: true,
+            detail,
+            tooltip: matched
+                ? `${matched.name} · ${environment(matched)} · ${matched.directory}`
+                : [headerLabel, candidatePath].filter(Boolean).join(' · '),
+        };
+    }
+
+    let kind = 'Shell';
+    let runtimeTag: string | undefined;
+    let headerLabel = profileName || 'Shell';
+
+    if (cmdBase === 'pwsh' || /\b(?:pwsh|powershell\s*7)\b/i.test(profileName)) {
+        kind = 'PowerShell 7';
+        runtimeTag = 'PS7';
+        headerLabel = 'PowerShell 7';
+    } else if (cmdBase === 'powershell' || /\bpowershell\b/i.test(profileName)) {
+        kind = 'PowerShell';
+        runtimeTag = 'PS';
+        headerLabel = 'PowerShell';
+    } else if (cmdBase === 'cmd' || /\bcmd\b|command prompt/i.test(profileName)) {
+        kind = 'CMD';
+        runtimeTag = 'CMD';
+        headerLabel = 'CMD';
+    } else if (cmdBase === 'git-bash' || (cmdBase === 'bash' && /[\\/]git[\\/]/i.test(command)) || /\bgit\s*bash\b/i.test(profileName)) {
+        kind = 'Git Bash';
+        runtimeTag = 'Bash';
+        headerLabel = 'Git Bash';
+    } else if (cmdBase === 'bash' || cmdBase === 'zsh' || cmdBase === 'fish' || cmdBase === 'nu') {
+        kind = cmdBase === 'nu' ? 'Nushell' : cmdBase[0].toUpperCase() + cmdBase.slice(1);
+        runtimeTag = kind;
+        headerLabel = kind;
+    } else {
+        const cli = cmdBase ? cliBrand(cmdBase) : undefined;
+        if (cli) {
+            kind = cli.name;
+            headerLabel = cli.name;
+        } else if (profileName) {
+            kind = profileName;
+            headerLabel = profileName;
+        } else if (cmdBase) {
+            kind = cmdBase;
+            headerLabel = cmdBase;
+        }
+    }
+
+    const liveWin = extractLiveWinPath(tabTitle);
+    const candidatePath = liveWin || (cwd ? normalizeWinDir(cwd) : undefined) || (!shellProject?.distro ? shellProject?.directory : undefined);
+    const matched = matchProjectByPath(projects, liveWin, false)
+        ?? shellProject
+        ?? matchProjectByPath(projects, cwd, false);
+    const detail = candidatePath || (profileName && profileName !== kind ? profileName : undefined);
+    return {
+        project: matched,
+        kind,
+        headerLabel,
+        runtimeTag,
+        isWsl: false,
+        detail,
+        tooltip: matched
+            ? `${matched.name} · ${kind} · ${matched.directory}`
+            : [headerLabel, candidatePath].filter(Boolean).join(' · '),
     };
 }
 

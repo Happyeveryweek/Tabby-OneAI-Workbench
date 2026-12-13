@@ -59,6 +59,154 @@ export interface LiveUsageBreakdown {
     cacheCreationTokens?: number;
     totalTokens?: number;
     costUsd?: number;
+    apiDurationMs?: number;
+}
+
+export interface ThroughputMetric {
+    tps: number;
+    mode: 'api' | 'stream' | 'step';
+    updatedAt: number;
+    outputTokens?: number;
+    durationMs?: number;
+}
+
+export function roundThroughput(tps: number): number | undefined {
+    if (!Number.isFinite(tps) || tps < 0.1 || tps > 2000) return undefined;
+    return Math.round(tps * 10) / 10;
+}
+
+export function formatThroughputTps(tps: number): string {
+    if (!Number.isFinite(tps) || tps <= 0) return '';
+    return `${tps.toFixed(1)} t/s`;
+}
+
+interface ThroughputTrackerState {
+    stepStartAt: number;
+    stepOutputBase: number;
+    stepApiBase?: number;
+    anchorTrusted: boolean;
+    hadFlatWait: boolean;
+    wasGenerating: boolean;
+    lastMetric?: ThroughputMetric;
+    lastEmittedAt: number;
+    lastOutputTokens: number;
+    lastApiDurationMs?: number;
+}
+
+/**
+ * Computes step-anchored throughput (tokens/sec) for live status bridges
+ * (Claude Code pure API duration & Antigravity status.json).
+ * - Requires a trusted step start anchor (never computes wall-clock TPS when joining mid-turn).
+ * - Keeps stepStartAt locked across flat thinking pings so lump-sum output jumps
+ *   divide by the full step duration, then re-anchors cleanly after a lump-sum flush.
+ * - Excludes idle and tool_use periods while allowing long deep-thinking turns up to 30 minutes.
+ */
+export class LiveThroughputTracker {
+    private readonly states = new Map<string, ThroughputTrackerState>();
+
+    reset(key: string): void {
+        this.states.delete(key);
+    }
+
+    record(
+        key: string,
+        sample: { outputTokens?: number; apiDurationMs?: number; at: number; active: boolean; inTool?: boolean; fallback?: ThroughputMetric },
+    ): ThroughputMetric | undefined {
+        const out = sample.outputTokens;
+        if (typeof out !== 'number' || !Number.isFinite(out) || out < 0) {
+            return this.states.get(key)?.lastMetric ?? sample.fallback;
+        }
+        const apiMs = typeof sample.apiDurationMs === 'number' && Number.isFinite(sample.apiDurationMs) && sample.apiDurationMs >= 0
+            ? sample.apiDurationMs : undefined;
+        const generating = sample.active && !sample.inTool;
+        let state = this.states.get(key);
+        if (!state || out < state.lastOutputTokens || (apiMs !== undefined && state.lastApiDurationMs !== undefined && apiMs < state.lastApiDurationMs)) {
+            state = {
+                stepStartAt: sample.at,
+                stepOutputBase: out,
+                stepApiBase: apiMs,
+                // If the first push arrives while already generating (e.g. Tabby restarted mid-turn),
+                // the true start time of this in-flight step is unknown; wait for a clean boundary.
+                anchorTrusted: !generating,
+                hadFlatWait: false,
+                wasGenerating: generating,
+                lastMetric: sample.fallback,
+                lastEmittedAt: sample.fallback ? sample.at : 0,
+                lastOutputTokens: out,
+                lastApiDurationMs: apiMs,
+            };
+            this.states.set(key, state);
+            return state.lastMetric;
+        }
+
+        const deltaOut = out - state.lastOutputTokens;
+        state.lastOutputTokens = out;
+        state.lastApiDurationMs = apiMs;
+
+        // No new output tokens yet.
+        if (deltaOut <= 0) {
+            if (!generating) {
+                state.stepStartAt = sample.at;
+                state.stepOutputBase = out;
+                state.stepApiBase = apiMs;
+                state.anchorTrusted = true;
+                state.hadFlatWait = false;
+            } else if (sample.at - state.stepStartAt >= 3_500) {
+                state.hadFlatWait = true;
+            }
+            state.wasGenerating = generating;
+            return state.lastMetric ?? sample.fallback;
+        }
+
+        let computed: ThroughputMetric | undefined;
+        // Tier 1: Pure API duration delta (Claude Code / statuslines reporting cost.total_api_duration_ms)
+        if (apiMs !== undefined && state.stepApiBase !== undefined) {
+            const dOut = out - state.stepOutputBase;
+            const dApi = apiMs - state.stepApiBase;
+            if (dOut >= 1 && dApi >= 200) {
+                const instant = roundThroughput((dOut * 1000) / dApi);
+                if (instant !== undefined) {
+                    const smoothed = state.lastMetric && state.lastMetric.mode === 'api' && sample.at - state.lastMetric.updatedAt <= 25_000
+                        ? roundThroughput(state.lastMetric.tps * 0.5 + instant * 0.5) ?? instant
+                        : instant;
+                    computed = { tps: smoothed, mode: 'api', updatedAt: sample.at, outputTokens: dOut, durationMs: dApi };
+                }
+            }
+        }
+
+        // Tier 2: Step-anchored wall-clock duration (only when step start anchor is trusted)
+        if (!computed && state.anchorTrusted) {
+            const dOut = out - state.stepOutputBase;
+            const dWall = sample.at - state.stepStartAt;
+            if (dOut >= 1 && dWall >= 1_000 && dWall <= 1_800_000) {
+                const instant = roundThroughput((dOut * 1000) / dWall);
+                if (instant !== undefined) {
+                    const smoothed = state.lastMetric && state.lastMetric.mode === 'stream' && sample.at - state.lastMetric.updatedAt <= 20_000
+                        ? roundThroughput(state.lastMetric.tps * 0.5 + instant * 0.5) ?? instant
+                        : instant;
+                    computed = { tps: smoothed, mode: 'stream', updatedAt: sample.at, outputTokens: dOut, durationMs: dWall };
+                }
+            }
+        }
+
+        // Re-anchor cleanly when exiting generation, finishing an untrusted mid-turn step, or completing a lump-sum post-thinking flush.
+        if (!generating || !state.anchorTrusted || state.hadFlatWait) {
+            state.stepStartAt = sample.at;
+            state.stepOutputBase = out;
+            state.stepApiBase = apiMs;
+            state.anchorTrusted = true;
+            state.hadFlatWait = false;
+        }
+        state.wasGenerating = generating;
+
+        if (!computed) return state.lastMetric ?? sample.fallback;
+        if (state.lastMetric && generating && sample.at - state.lastEmittedAt < 1_500) {
+            return state.lastMetric;
+        }
+        state.lastMetric = computed;
+        state.lastEmittedAt = sample.at;
+        return computed;
+    }
 }
 
 export interface SessionDetails {
@@ -70,6 +218,7 @@ export interface SessionDetails {
     tokens?: number;
     quota?: Quota;
     liveUsage?: LiveUsageBreakdown;
+    throughput?: ThroughputMetric;
     localUsage?: boolean;
     hasError?: boolean;
     promptCount?: number;
@@ -501,6 +650,9 @@ export async function localDetails(file: string): Promise<SessionDetails> {
         }
         let eventPromptCount = 0;
         let responsePromptCount = 0;
+        let stepStartAt: number | undefined;
+        let lastToolOutputAt = 0;
+        let sawTokenUsageRecord = false;
         const sliceLimit = 512 * 1024;
         for (const text of await readSlice(file, sliceLimit, true)) {
             const line = json(text);
@@ -512,11 +664,37 @@ export async function localDetails(file: string): Promise<SessionDetails> {
                 result.summary = clip(message);
                 if (line.type === 'event_msg') eventPromptCount++;
                 else responsePromptCount++;
+                if (Number.isFinite(at)) stepStartAt = at;
             }
             const data = line.payload;
             if (line.type === 'turn_context') {
                 result.model = string(data?.model) || result.model;
                 result.effort = string(data?.effort) || result.effort;
+                if (Number.isFinite(at)) stepStartAt = at;
+            }
+            if (line.type === 'event_msg' && (data?.type === 'task_started' || data?.type === 'user_message')) {
+                if (Number.isFinite(at)) stepStartAt = at;
+            }
+            if (line.type === 'response_item' && (data?.type === 'function_call_output' || data?.type === 'custom_tool_call_output')) {
+                if (Number.isFinite(at)) {
+                    stepStartAt = at;
+                    lastToolOutputAt = at;
+                }
+            }
+            if (line.type === 'token_usage_record') {
+                sawTokenUsageRecord = true;
+                const recOut = typeof data?.usage?.output_tokens === 'number' && Number.isFinite(data.usage.output_tokens)
+                    ? data.usage.output_tokens : 0;
+                if (recOut >= 1 && stepStartAt !== undefined && Number.isFinite(at)) {
+                    const durationMs = at - stepStartAt;
+                    if (durationMs >= 500 && durationMs <= 1_800_000) {
+                        const tps = roundThroughput((recOut * 1000) / durationMs);
+                        if (tps !== undefined) {
+                            result.throughput = { tps, mode: 'step', updatedAt: at, outputTokens: recOut, durationMs };
+                        }
+                    }
+                }
+                if (Number.isFinite(at)) stepStartAt = at;
             }
             if (line.type === 'error' || (line.type === 'event_msg' && (data?.type === 'error' || (data?.type === 'turn_aborted' && data?.reason === 'error')))) {
                 result.hasError = !isAbortMessage(data?.message ?? line.message);
@@ -524,7 +702,8 @@ export async function localDetails(file: string): Promise<SessionDetails> {
                 result.hasError = false;
             }
             if (line.type === 'event_msg' && data?.type === 'token_count') {
-                const active = data.info?.last_token_usage?.total_tokens;
+                const lastUsage = data.info?.last_token_usage;
+                const active = lastUsage?.total_tokens;
                 const size = data.info?.model_context_window;
                 if (typeof active === 'number' && Number.isFinite(active) && active >= 0) {
                     const window = typeof size === 'number' && Number.isFinite(size) && size > 0 ? size : undefined;
@@ -532,6 +711,19 @@ export async function localDetails(file: string): Promise<SessionDetails> {
                     const percent = window && (window <= baseline ? 100 : Math.round(Math.min(1, Math.max(0, (active - baseline) / (window - baseline))) * 100));
                     result.context = { tokens: active, window, percent };
                 }
+                const lastOut = typeof lastUsage?.output_tokens === 'number' && Number.isFinite(lastUsage.output_tokens)
+                    ? lastUsage.output_tokens : 0;
+                const isPostToolEcho = Number.isFinite(at) && lastToolOutputAt > 0 && at - lastToolOutputAt < 500;
+                if (!sawTokenUsageRecord && !isPostToolEcho && lastOut >= 1 && stepStartAt !== undefined && Number.isFinite(at)) {
+                    const durationMs = at - stepStartAt;
+                    if (durationMs >= 500 && durationMs <= 1_800_000) {
+                        const tps = roundThroughput((lastOut * 1000) / durationMs);
+                        if (tps !== undefined) {
+                            result.throughput = { tps, mode: 'step', updatedAt: at, outputTokens: lastOut, durationMs };
+                        }
+                    }
+                }
+                if (Number.isFinite(at) && !isPostToolEcho) stepStartAt = at;
                 const totalUsage = data.info?.total_token_usage;
                 const tokens = totalUsage?.total_tokens;
                 if (typeof tokens === 'number' && Number.isFinite(tokens)) {

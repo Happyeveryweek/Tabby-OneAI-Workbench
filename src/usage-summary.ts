@@ -66,7 +66,10 @@ export const usagePeriods: { id: UsagePeriod; label: string; enLabel: string }[]
  * Ordered from most specific to most general within each model family.
  */
 const pricingRules: ReadonlyArray<{ pattern: RegExp; pricing: ModelPricing }> = [
-    // OpenAI / Codex
+    // OpenAI / Codex (Standard API list prices, USD per 1M tokens)
+    { pattern: /\bgpt-6(?:\.\d+)?-astra\b/, pricing: { input: 8.0, cached: 0.4, output: 40.0 } },
+    { pattern: /\bgpt-6(?:\.\d+)?-sol\b/, pricing: { input: 2.0, cached: 0.1, output: 10.0 } },
+    { pattern: /\bgpt-6\.3\b/, pricing: { input: 8.0, cached: 0.4, output: 40.0 } },
     { pattern: /\bgpt-5(?:\.\d+)?-nano\b/, pricing: { input: 0.05, cached: 0.005, output: 0.4 } },
     { pattern: /\b(?:gpt-5(?:\.\d+)?(?:-codex)?-mini|codex-mini)\b/, pricing: { input: 0.25, cached: 0.025, output: 2.0 } },
     { pattern: /\bgpt-(?:5\.4|6(?:\.\d+)?)\b/, pricing: { input: 2.5, cached: 0.25, output: 15.0 } },
@@ -114,9 +117,10 @@ export function normalizePricingModel(model: string): string {
         .trim()
         .toLowerCase()
         .replace(/^[a-z0-9_.-]+\//, '')
+        .replace(/\s+/g, '-')
         .replace(/-(?:xhigh|high|medium|low|minimal|preview|latest|exp)$/g, '')
         .replace(/-\d{8}$/, '')
-        .replace(/\s+/g, '-');
+        .replace(/-(?:xhigh|high|medium|low|minimal|preview|latest|exp)$/g, '');
 }
 
 export function resolveModelPricing(model: string): ModelPricing | undefined {

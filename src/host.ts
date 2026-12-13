@@ -16,6 +16,8 @@ export interface Tab {
     readonly destroyed$: Observable<void>;
     icon: string | null;
     color: string | null;
+    readonly title?: string;
+    readonly customTitle?: string;
     setTitle(title: string): void;
     readonly profile?: LocalProfile;
     readonly session?: Session | null;

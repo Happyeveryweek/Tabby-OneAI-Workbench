@@ -103,7 +103,7 @@ class WorkbenchLayout implements OnDestroy {
                 word-spacing:var(--oneai-interface-word-spacing,0px);
             }
             app-root ${workbenchSurfaces} :is(button, input, select, textarea, dialog) { letter-spacing:inherit; word-spacing:inherit; }
-            app-root ${workbenchSurfaces} :is(code, kbd, .metrics, .size-stepper-value, .version, .version-badge, .branch, .fused-branch, .runtime-badge, .origin-runtime, .recent-date, .nav-badge, .env-tag, .cli-tag, .removed-time, .kpi-value, time) { letter-spacing:0px; word-spacing:0px; }
+            app-root ${workbenchSurfaces} :is(code, kbd, .metrics, .sb-tps, .size-stepper-value, .version, .version-badge, .branch, .fused-branch, .runtime-badge, .origin-runtime, .recent-date, .nav-badge, .env-tag, .cli-tag, .removed-time, .kpi-value, time) { letter-spacing:0px; word-spacing:0px; }
             app-root ${workbenchSurfaces} :is(img[alt="Codex"],img.codex-mark) { filter:var(--oneai-icon) }
             app-root tab-header > .index { display:none!important; }
             app-root tab-header > .index + .name { margin-left:0!important; }

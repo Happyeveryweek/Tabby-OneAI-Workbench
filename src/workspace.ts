@@ -6,12 +6,12 @@ import { Subscription } from 'rxjs';
 import { cliBrand, cliTabIcon, supportedCli } from './cli-icons';
 import { AppService, ConfigService, PlatformService, ProfilesService } from './host';
 import type { App, HostConfig, Platform, Profiles, Tab, TerminalLinkHandler, TerminalScreen } from './host';
-import { checkDirectory, commandFor, detect, detectAvailableCli, gitBranch, gitStatus, localReadPath, profileFor, profilePrefix, projectLocation, readAgyUsage, resolveProjectLocation, shellProfileFor, wslFileUriToWindowsPath } from './commands';
+import { checkDirectory, commandFor, detect, detectAvailableCli, gitBranch, gitStatusProbe, localReadPath, profileFor, profilePrefix, projectLocation, readAgyUsage, resolveProjectLocation, shellProfileFor, wslFileUriToWindowsPath } from './commands';
 import type { Command, GitStatus, Project } from './commands';
 import { CodexService, codexTerminalTitle, codexTitleOption, defaultAccount, equalPath, isCodex, withinProject } from './codex';
 import type { CodexActivity, CodexScope, HistoryEntry } from './codex';
 import type { Quota, QuotaPool, QuotaWindow, SessionDetails, UsageEntry } from './codex-data';
-import { clip, hasStaleActiveCodexWindow, hasStaleCodexWindow, hasUnprintableTitleChars, isAbortMessage, localHistory, mergeCodexQuotas, sessionIdPattern } from './codex-data';
+import { clip, hasStaleActiveCodexWindow, hasStaleCodexWindow, hasUnprintableTitleChars, isAbortMessage, LiveThroughputTracker, localHistory, mergeCodexQuotas, sessionIdPattern } from './codex-data';
 import { CliHistory } from './cli-history';
 import type { CliSession } from './cli-history';
 import { extractMeterSettingsArg, prepareAgyMeter, recoverAgyMeter, watchAgyMeterFile } from './agy-meter';
@@ -55,6 +55,7 @@ export interface Task extends TaskRecord {
     refreshing?: boolean;
     refreshMessage?: string;
     startedAt?: number;
+    turnStartedAt?: number;
 }
 
 export interface DiscoveredProject {
@@ -1049,7 +1050,13 @@ export function sessionDetailEqual(a?: SessionDetails, b?: SessionDetails): bool
         || a.liveUsage?.outputTokens !== b.liveUsage?.outputTokens
         || a.liveUsage?.reasoningOutputTokens !== b.liveUsage?.reasoningOutputTokens
         || a.liveUsage?.totalTokens !== b.liveUsage?.totalTokens
-        || a.liveUsage?.costUsd !== b.liveUsage?.costUsd) {
+        || a.liveUsage?.costUsd !== b.liveUsage?.costUsd
+        || a.liveUsage?.apiDurationMs !== b.liveUsage?.apiDurationMs) {
+        return false;
+    }
+    if (a.throughput?.tps !== b.throughput?.tps
+        || a.throughput?.mode !== b.throughput?.mode
+        || a.throughput?.updatedAt !== b.throughput?.updatedAt) {
         return false;
     }
     return quotaEqual(a.quota, b.quota);
@@ -1185,6 +1192,7 @@ export class WorkspaceService implements OnDestroy {
     private readonly agyMeterFiles = new Map<string, string>();
     private readonly agyMeterLastPushAt = new Map<string, number>();
     private readonly agyMeterQuotaSig = new Map<string, string>();
+    private readonly liveThroughput = new LiveThroughputTracker();
     private readonly sharedAgyQuota = new Map<string, Quota>();
     private readonly agyUsageInFlight = new Map<string, Promise<Quota | undefined>>();
     private readonly agyAutoRefreshState = new Map<string, { at: number; failures: number }>();
@@ -1203,6 +1211,12 @@ export class WorkspaceService implements OnDestroy {
     private sidebarSnapshotTimer?: ReturnType<typeof setTimeout>;
     private sidebarHydrated = false;
     private readonly gitRefreshedAt = new Map<string, number>();
+    private readonly gitInFlight = new Map<string, Promise<void>>();
+    private readonly gitRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    private readonly gitRetryAttempts = new Map<string, number>();
+    private readonly gitRetryNeeded = new Set<string>();
+    private gitActiveProbes = 0;
+    private readonly gitProbeQueue: (() => void)[] = [];
     private readonly projectHistory = new Map<string, HistoryEntry[]>();
     private readonly allProjectHistory = new Map<string, HistoryEntry[]>();
     private readonly pendingHistory = new Map<string, Map<number, Promise<HistoryEntry[]>>>();
@@ -1284,6 +1298,10 @@ export class WorkspaceService implements OnDestroy {
                         }
                         const activeProject = this.selected ? this.projectFor(this.selected) : undefined;
                         if (activeProject) void this.refreshProjectGit(activeProject, 15_000);
+                        for (const retryId of [...this.gitRetryNeeded]) {
+                            const proj = this.projects.find(item => item.id === retryId);
+                            if (proj) void this.refreshProjectGit(proj, 5_000);
+                        }
                     }, 200);
                 };
                 document.addEventListener('visibilitychange', onVisibility);
@@ -2284,6 +2302,7 @@ export class WorkspaceService implements OnDestroy {
         this.projectUsageCache.delete(project.id);
         this.gitStates.delete(project.id);
         this.branches.delete(project.id);
+        this.clearGitRetry(project.id);
         if (this.selected?.projectId === project.id) this.selectTask(null);
         this.treeVersion++;
         this.scheduleSidebarSnapshotSave();
@@ -3307,7 +3326,7 @@ export class WorkspaceService implements OnDestroy {
         events: Subscription,
         dispose?: () => void,
     ): void {
-        const received = subscribe(({ detail, activity, sessionId, transcript }, fresh = true) => this.zone.run(() => {
+        const received = subscribe(({ detail, activity, toolUse, sessionId, transcript }, fresh = true) => this.zone.run(() => {
             if (fresh) {
                 this.agyMeterLastPushAt.set(task.id, Date.now());
                 this.reviveTimeoutFailedTask(task);
@@ -3360,11 +3379,26 @@ export class WorkspaceService implements OnDestroy {
             const bestQuota = mergedQuota
                 ? agyQuotaForModel(mergedQuota, detail.model ?? task.detail?.model)
                 : undefined;
-            if (!sameSession) task.promptCount = undefined;
+            if (!sameSession) {
+                task.promptCount = undefined;
+                this.liveThroughput.reset(task.id);
+            }
+            const nextLiveUsage = detail.liveUsage ?? task.detail?.liveUsage;
+            const trackedThroughput = fresh
+                ? this.liveThroughput.record(task.id, {
+                    outputTokens: nextLiveUsage?.outputTokens,
+                    apiDurationMs: nextLiveUsage?.apiDurationMs,
+                    at: now,
+                    active: safeActivity === 'working',
+                    inTool: Boolean(toolUse),
+                    fallback: detail.throughput ?? (sameSession ? task.detail?.throughput : undefined),
+                })
+                : (detail.throughput ?? (sameSession ? task.detail?.throughput : undefined));
             task.detail = {
                 ...detail,
                 quota: bestQuota,
-                liveUsage: detail.liveUsage ?? task.detail?.liveUsage,
+                liveUsage: nextLiveUsage,
+                throughput: trackedThroughput,
                 tokens: nextTokens,
                 promptCount: sameSession ? (detail.promptCount ?? task.detail?.promptCount) : detail.promptCount,
                 hasError,
@@ -4389,9 +4423,11 @@ export class WorkspaceService implements OnDestroy {
         const previous = task.activity;
         task.activity = activity;
         if (activity === 'working') {
+            const now = Date.now();
+            if (previous !== 'working') task.turnStartedAt = now;
             const prevGuard = this.turnErrorGuards.get(task.id);
             const clearedLedgerUpdatedAt = task.detail?.updatedAt ?? prevGuard?.clearedLedgerUpdatedAt;
-            this.turnErrorGuards.set(task.id, { turnStartedAt: Date.now(), clearedLedgerUpdatedAt });
+            this.turnErrorGuards.set(task.id, { turnStartedAt: now, clearedLedgerUpdatedAt });
             if (task.detail?.hasError) task.detail.hasError = false;
         }
         if (this.selected !== task && !task.unread && (
@@ -4624,6 +4660,7 @@ export class WorkspaceService implements OnDestroy {
                             context: task.detail?.context ?? detail.context,
                             quota: agyQuota,
                             liveUsage: task.detail?.liveUsage,
+                            throughput: task.detail?.throughput ?? detail.throughput,
                             tokens: detail.tokens ?? task.detail?.tokens,
                             promptCount: detail.promptCount ?? task.detail?.promptCount,
                             hasError: effectiveHasError,
@@ -4635,6 +4672,7 @@ export class WorkspaceService implements OnDestroy {
                             model: task.detail?.model ?? detail.model,
                             effort: task.detail?.effort ?? detail.effort,
                             context: task.detail?.context ?? detail.context,
+                            throughput: task.detail?.throughput ?? detail.throughput,
                             tokens: detail.tokens ?? task.detail?.tokens,
                             promptCount: detail.promptCount ?? task.detail?.promptCount,
                             hasError: effectiveHasError,
@@ -4712,9 +4750,15 @@ export class WorkspaceService implements OnDestroy {
                 : undefined;
             const nameChanged = Boolean(nextName && nextName !== task.name);
             const screen = this.bindings.get(task.id)?.pane.frontend?.xterm;
-            if (sessionChanged) this.turnErrorGuards.delete(task.id);
+            if (sessionChanged) {
+                this.turnErrorGuards.delete(task.id);
+                this.liveThroughput.reset(task.id);
+            }
             const effectiveHasError = this.hasEffectiveLedgerError(task, screen, detail?.hasError, detail?.updatedAt, task.activity);
-            const nextDetail = detail ? (Boolean(detail.hasError) === effectiveHasError ? detail : { ...detail, hasError: effectiveHasError }) : detail;
+            const mergedThroughput = detail?.throughput ?? (!sessionChanged ? task.detail?.throughput : undefined);
+            const nextDetail = detail
+                ? { ...detail, hasError: effectiveHasError, ...(mergedThroughput ? { throughput: mergedThroughput } : {}) }
+                : detail;
             const detailChanged = !sessionDetailEqual(task.detail, nextDetail);
             const sidebarTimeChanged = Math.floor((task.detail?.updatedAt ?? 0) / 60_000) !== Math.floor((nextDetail?.updatedAt ?? 0) / 60_000);
             const promoteError = Boolean(effectiveHasError && task.status === 'running' && task.activity !== 'working' && task.activity !== 'confirm' && task.activity !== 'error');
@@ -4866,6 +4910,49 @@ export class WorkspaceService implements OnDestroy {
         } catch { /* Ignore storage quota errors. */ }
     }
 
+    private clearGitRetry(projectId: string): void {
+        const timer = this.gitRetryTimers.get(projectId);
+        if (timer) {
+            clearTimeout(timer);
+            this.gitRetryTimers.delete(projectId);
+        }
+        this.gitRetryAttempts.delete(projectId);
+        this.gitRetryNeeded.delete(projectId);
+    }
+
+    private scheduleGitRetry(project: Project): void {
+        this.gitRetryNeeded.add(project.id);
+        const attempts = this.gitRetryAttempts.get(project.id) ?? 0;
+        const delays = [4_000, 12_000, 30_000];
+        if (attempts >= delays.length || this.gitRetryTimers.has(project.id)) return;
+        this.gitRetryAttempts.set(project.id, attempts + 1);
+        const delay = delays[attempts];
+        this.zone.runOutsideAngular(() => {
+            const timer = setTimeout(() => {
+                this.gitRetryTimers.delete(project.id);
+                if (this.isWindowHidden()) return;
+                const current = this.projects.find(item => item.id === project.id);
+                if (current) void this.refreshBranch(current);
+            }, delay);
+            this.gitRetryTimers.set(project.id, timer);
+        });
+    }
+
+    private async withGitProbeSlot<T>(task: () => Promise<T>): Promise<T> {
+        const maxConcurrent = 3;
+        if (this.gitActiveProbes >= maxConcurrent) {
+            await new Promise<void>(resolve => this.gitProbeQueue.push(resolve));
+        }
+        this.gitActiveProbes++;
+        try {
+            return await task();
+        } finally {
+            this.gitActiveProbes--;
+            const next = this.gitProbeQueue.shift();
+            if (next) next();
+        }
+    }
+
     async refreshProjectGit(project: Project, minIntervalMs = 0): Promise<void> {
         const now = Date.now();
         if (minIntervalMs > 0 && now - (this.gitRefreshedAt.get(project.id) ?? 0) < minIntervalMs) return;
@@ -4873,20 +4960,38 @@ export class WorkspaceService implements OnDestroy {
     }
 
     private async refreshBranch(project: Project): Promise<void> {
-        this.gitRefreshedAt.set(project.id, Date.now());
-        const status = await gitStatus(project);
-        const branch = status?.branch ?? '';
-        const prevStatus = this.gitStates.get(project.id);
-        const prevBranch = this.branches.get(project.id) ?? '';
-        if (gitStatusEqual(prevStatus, status) && prevBranch === branch) return;
-        this.zone.run(() => {
-            if (status) this.gitStates.set(project.id, status);
-            else this.gitStates.delete(project.id);
-            if (branch) this.branches.set(project.id, branch);
-            else this.branches.delete(project.id);
-            this.treeVersion++;
-        });
-        this.scheduleSidebarSnapshotSave();
+        const existing = this.gitInFlight.get(project.id);
+        if (existing) return existing;
+        const run = (async () => {
+            this.gitRefreshedAt.set(project.id, Date.now());
+            const result = await this.withGitProbeSlot(() => gitStatusProbe(project));
+            if (!this.projects.some(item => item.id === project.id)) return;
+            if (result.kind === 'error') {
+                // Transient error (e.g. WSL cold start / timeout): preserve last known good Git state and retry with backoff.
+                this.scheduleGitRetry(project);
+                return;
+            }
+            this.clearGitRetry(project.id);
+            const status = result.kind === 'ok' ? result.status : undefined;
+            const branch = status?.branch ?? '';
+            const prevStatus = this.gitStates.get(project.id);
+            const prevBranch = this.branches.get(project.id) ?? '';
+            if (gitStatusEqual(prevStatus, status) && prevBranch === branch) return;
+            this.zone.run(() => {
+                if (status) this.gitStates.set(project.id, status);
+                else this.gitStates.delete(project.id);
+                if (branch) this.branches.set(project.id, branch);
+                else this.branches.delete(project.id);
+                this.treeVersion++;
+            });
+            this.scheduleSidebarSnapshotSave();
+        })();
+        this.gitInFlight.set(project.id, run);
+        try {
+            await run;
+        } finally {
+            if (this.gitInFlight.get(project.id) === run) this.gitInFlight.delete(project.id);
+        }
     }
 
     private attachWslLinkHandler(pane: Tab, distro: string, ownerEvents?: Subscription): void {
@@ -4953,6 +5058,10 @@ export class WorkspaceService implements OnDestroy {
         if (this.staggerHistoryTimer) clearTimeout(this.staggerHistoryTimer);
         if (this.startupRevalidateTimer) clearTimeout(this.startupRevalidateTimer);
         if (this.usagePreloadTimer) clearTimeout(this.usagePreloadTimer);
+        for (const timer of this.gitRetryTimers.values()) clearTimeout(timer);
+        this.gitRetryTimers.clear();
+        this.gitRetryAttempts.clear();
+        this.gitRetryNeeded.clear();
         this.usagePreloadToken++;
         this.projectUsageCache.clear();
         this.restoreScrollCleanup?.();
