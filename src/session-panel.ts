@@ -602,7 +602,7 @@ interface FloatingTooltip {
                         </div>
                         <div style="display:flex;align-items:center;gap:8px">
                             <span class="card-sub">{{ breakdownTab === 'sessions' && !sessionKey
-                                ? i18n.text('按 API 估算排序 · 点击查看单会话', 'Sorted by est. API value · Click to inspect')
+                                ? i18n.text('按最近活跃时间倒序 · 点击查看单会话', 'Sorted by most recent · Click to inspect')
                                 : i18n.text('悬停统计条或模型查看拆分 · 点击可筛选', 'Hover bar or model for details · Click to filter') }}</span>
                             <button *ngIf="model" type="button" class="ui-btn small primary" (click)="selectModel('')">
                                 {{ i18n.text('清除筛选', 'Clear') }} ({{ model }}) ×

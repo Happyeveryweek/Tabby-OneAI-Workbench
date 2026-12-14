@@ -21,14 +21,14 @@ Run the following script in PowerShell to download the pre-built release archive
 
 ```powershell
 $plugins = "$env:APPDATA\tabby\plugins\node_modules"
-$zip = "$env:TEMP\tabby-oneai-v1.0.10.zip"
+$zip = "$env:TEMP\tabby-oneai-v1.0.11.zip"
 New-Item -ItemType Directory -Path $plugins -Force | Out-Null
-Invoke-WebRequest -Uri "https://github.com/Happyeveryweek/Tabby-OneAI-Workbench/releases/download/v1.0.10/tabby-oneai-v1.0.10.zip" -OutFile $zip
+Invoke-WebRequest -Uri "https://github.com/Happyeveryweek/Tabby-OneAI-Workbench/releases/download/v1.0.11/tabby-oneai-v1.0.11.zip" -OutFile $zip
 Expand-Archive -LiteralPath $zip -DestinationPath $plugins -Force
 Remove-Item -LiteralPath $zip -Force
 ```
 
-**Restart Tabby** after running the script. The **AI Workbench (`v1.0.10`)** sidebar will appear on the left.
+**Restart Tabby** after running the script. The **AI Workbench** sidebar will appear on the left (click the bottom-left gear icon to open **Workbench Settings** and verify version `v1.0.11`).
 
 > To upgrade later, simply replace the version number in the script and re-run it -- your added projects and settings are preserved.
 
@@ -36,12 +36,12 @@ Remove-Item -LiteralPath $zip -Force
 
 ### Option 2: Manual Download & Extract
 
-1. Download **`tabby-oneai-v1.0.10.zip`** from [**GitHub Releases**](https://github.com/Happyeveryweek/Tabby-OneAI-Workbench/releases/latest);
+1. Download **`tabby-oneai-v1.0.11.zip`** from [**GitHub Releases**](https://github.com/Happyeveryweek/Tabby-OneAI-Workbench/releases/latest);
 2. Press `Win + R`, enter **`%APPDATA%\tabby`**, and press Enter to open Tabby's config directory, then navigate into `plugins` → `node_modules`:
    - **If `plugins` or `node_modules` does not exist yet** (common on a fresh Tabby install), create `plugins` inside `%APPDATA%\tabby`, then create `node_modules` inside `plugins`;
 3. **The zip already contains the top-level `tabby-oneai` folder**. Place that `tabby-oneai` folder directly inside `node_modules`:
    - Keep the `tabby-oneai` folder level;
-   - **Do not double-nest** (e.g., `node_modules\tabby-oneai-v1.0.10\tabby-oneai` or `node_modules\tabby-oneai\tabby-oneai` will not be loaded by Tabby).
+   - **Do not double-nest** (e.g., `node_modules\tabby-oneai-v1.0.11\tabby-oneai` or `node_modules\tabby-oneai\tabby-oneai` will not be loaded by Tabby).
 
 Your final folder structure must look like this:
 
@@ -54,6 +54,7 @@ Your final folder structure must look like this:
     ├── README.en.md
     └── dist\
         ├── index.js
+        ├── clipboard-image.exe <-- Native WSL Antigravity clipboard image bridge
         └── ...
 ```
 
@@ -88,9 +89,9 @@ If you want open AI CLI tabs to automatically reopen and re-attach to the workbe
 Requires **Node.js `18+`**:
 
 ```powershell
-# 1. Install dependencies and compile TypeScript
+# 1. Install dependencies, compile TypeScript & clipboard helper, and run tests
 npm.cmd ci
-npm.cmd run build
+npm.cmd test
 
 # 2. Option A: Launch an isolated sandbox Tabby window (does not touch your daily Tabby profile)
 .\scripts\Preview-Tabby.ps1

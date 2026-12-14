@@ -327,7 +327,7 @@ export function summarizeUsage(rows: SessionUsageRows[], model: string, period: 
             models: [...usage.models],
             priced: usage.pricedTokens > 0,
         }))
-        .sort((a, b) => (b.costUsd - a.costUsd) || (b.tokens - a.tokens));
+        .sort((a, b) => (b.latestAt - a.latestAt) || (b.tokens - a.tokens) || (b.costUsd - a.costUsd));
 
     const pricedModelsCount = sortedModels.filter(item => item.priced).length;
 

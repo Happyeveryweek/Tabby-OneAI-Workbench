@@ -166,39 +166,75 @@ const theme = `
         .message { margin:10px; font-size:var(--oneai-size-body) }
         .project { margin-bottom:7px; border-radius:9px; overflow:hidden;
             background:color-mix(in srgb,currentColor 2.2%,transparent);
-            border:1px solid color-mix(in srgb,var(--oneai-line) 76%,transparent);
+            border:1px solid color-mix(in srgb,var(--oneai-line) 74%,transparent);
             transition:border-color .16s ease,box-shadow .16s ease,background .16s ease; }
         .project:last-child { margin-bottom:0; }
         .project:hover:not(.active-project):not(.running-project):not(.confirm-project) {
             border-color:color-mix(in srgb,var(--oneai-accent) 34%,var(--oneai-line));
             background:color-mix(in srgb,currentColor 3.6%,transparent);
         }
+        .project:not(.active-project) .project-title {
+            color:color-mix(in srgb,var(--palette-fg,currentColor) 84%,var(--palette-fg-subtle,currentColor));
+        }
+        .project:not(.active-project) .folder-mark {
+            color:color-mix(in srgb,var(--oneai-accent) 72%,var(--palette-fg-subtle,currentColor));
+        }
         @keyframes oneai-project-running-glow {
             0%, 100% {
-                border-color:color-mix(in srgb,var(--oneai-accent) 58%,var(--oneai-line));
+                border-color:color-mix(in srgb,var(--oneai-accent) 54%,var(--oneai-line));
                 box-shadow:0 0 0 1px color-mix(in srgb,var(--oneai-accent) 16%,transparent);
             }
             50% {
-                border-color:color-mix(in srgb,var(--oneai-accent) 90%,var(--oneai-line));
-                box-shadow:0 0 0 1px color-mix(in srgb,var(--oneai-accent) 34%,transparent),
-                    0 0 10px -2px color-mix(in srgb,var(--oneai-accent) 30%,transparent);
+                border-color:color-mix(in srgb,var(--oneai-accent) 88%,var(--oneai-line));
+                box-shadow:0 0 0 1px color-mix(in srgb,var(--oneai-accent) 32%,transparent),
+                    0 0 10px -2px color-mix(in srgb,var(--oneai-accent) 28%,transparent);
             }
         }
         @keyframes oneai-project-confirm-glow {
             0%, 100% {
-                border-color:color-mix(in srgb,var(--oneai-amber) 60%,var(--oneai-line));
+                border-color:color-mix(in srgb,var(--oneai-amber) 58%,var(--oneai-line));
                 box-shadow:0 0 0 1px color-mix(in srgb,var(--oneai-amber) 18%,transparent);
             }
             50% {
-                border-color:color-mix(in srgb,var(--oneai-amber) 92%,var(--oneai-line));
-                box-shadow:0 0 0 1px color-mix(in srgb,var(--oneai-amber) 36%,transparent),
-                    0 0 10px -2px color-mix(in srgb,var(--oneai-amber) 32%,transparent);
+                border-color:color-mix(in srgb,var(--oneai-amber) 90%,var(--oneai-line));
+                box-shadow:0 0 0 1px color-mix(in srgb,var(--oneai-amber) 34%,transparent),
+                    0 0 10px -2px color-mix(in srgb,var(--oneai-amber) 30%,transparent);
             }
         }
         .project.active-project {
-            border-color:color-mix(in srgb,var(--oneai-purple) 64%,var(--oneai-line));
-            box-shadow:0 0 0 1px color-mix(in srgb,var(--oneai-purple) 24%,transparent);
-            background:linear-gradient(180deg,color-mix(in srgb,var(--oneai-purple) 9%,transparent) 0%,color-mix(in srgb,currentColor 2.4%,transparent) 44px);
+            border-color:color-mix(in srgb,var(--oneai-accent) 48%,var(--oneai-line));
+            box-shadow:0 4px 14px -4px color-mix(in srgb,var(--oneai-accent) 22%,transparent),
+                inset 0 1px 0 color-mix(in srgb,var(--oneai-accent) 22%,transparent);
+            background:linear-gradient(180deg,
+                color-mix(in srgb,var(--oneai-accent) 16%,var(--oneai-surface)) 0%,
+                color-mix(in srgb,var(--oneai-accent) 11%,var(--oneai-surface)) 38%,
+                color-mix(in srgb,var(--oneai-accent) 8.5%,var(--oneai-surface)) 100%);
+            --oneai-tree-line:color-mix(in srgb,var(--oneai-accent) 34%,var(--palette-line-strong,var(--oneai-line)));
+        }
+        .project.active-project > .project-head {
+            background:color-mix(in srgb,var(--oneai-accent) 10%,transparent);
+        }
+        .project.active-project > .project-head:hover,
+        .project.active-project > .project-head:focus-within {
+            background:color-mix(in srgb,var(--oneai-accent) 16%,transparent);
+        }
+        .project.active-project .project-name:hover { background:transparent; }
+        .project.active-project .project-title { color:var(--palette-fg,inherit); }
+        .project.active-project .folder-mark { color:var(--oneai-accent); }
+        .project.active-project > .project-body {
+            border-top-color:color-mix(in srgb,var(--oneai-accent) 28%,var(--oneai-line));
+        }
+        .project.active-project .project-git-bar {
+            border-bottom-color:color-mix(in srgb,var(--oneai-accent) 22%,var(--oneai-line));
+        }
+        .project.active-project .task-row.active {
+            background:color-mix(in srgb,var(--oneai-accent) 24%,var(--oneai-surface));
+            border-color:color-mix(in srgb,var(--oneai-accent) 56%,var(--oneai-line));
+            box-shadow:inset 0 1px 0 color-mix(in srgb,#ffffff 10%,transparent);
+        }
+        .project.active-project .task-row.active .session-title {
+            color:var(--palette-fg,inherit);
+            font-weight:600;
         }
         .project.running-project {
             border-color:color-mix(in srgb,var(--oneai-accent) 76%,var(--oneai-line));
@@ -207,7 +243,10 @@ const theme = `
             animation:oneai-project-running-glow 2.8s ease-in-out infinite;
         }
         .project.active-project.running-project {
-            background:linear-gradient(180deg,color-mix(in srgb,var(--oneai-accent) 13%,transparent) 0%,color-mix(in srgb,currentColor 2.4%,transparent) 48px);
+            background:linear-gradient(180deg,
+                color-mix(in srgb,var(--oneai-accent) 18%,var(--oneai-surface)) 0%,
+                color-mix(in srgb,var(--oneai-accent) 11.5%,var(--oneai-surface)) 40%,
+                color-mix(in srgb,var(--oneai-accent) 9%,var(--oneai-surface)) 100%);
         }
         .project.confirm-project {
             border-color:color-mix(in srgb,var(--oneai-amber) 78%,var(--oneai-line));
@@ -216,7 +255,13 @@ const theme = `
             animation:oneai-project-confirm-glow 2.2s ease-in-out infinite;
         }
         .project.active-project.confirm-project {
-            background:linear-gradient(180deg,color-mix(in srgb,var(--oneai-amber) 14%,transparent) 0%,color-mix(in srgb,currentColor 2.4%,transparent) 48px);
+            background:linear-gradient(180deg,
+                color-mix(in srgb,var(--oneai-amber) 15%,var(--oneai-surface)) 0%,
+                color-mix(in srgb,var(--oneai-accent) 10%,var(--oneai-surface)) 36%,
+                color-mix(in srgb,var(--oneai-accent) 8%,var(--oneai-surface)) 100%);
+        }
+        .project.active-project.confirm-project > .project-head {
+            background:color-mix(in srgb,var(--oneai-amber) 10%,transparent);
         }
         @media (prefers-reduced-motion: reduce) {
             .project.running-project,.project.confirm-project { animation:none; }
@@ -245,8 +290,31 @@ const theme = `
         .project-pin.pinned i { transform:rotate(0deg); }
         .project-head:hover .project-pin,.project-head:focus-within .project-pin { opacity:1; }
         .project-pin:hover { color:var(--oneai-amber); background:var(--palette-control-hover,color-mix(in srgb,currentColor 10%,transparent)); }
-        .rail-project { width:34px; height:34px; min-height:34px; padding:0; border-radius:9px; color:var(--oneai-accent);
-            display:grid; place-items:center; }
+        .rail-project { position:relative; width:36px; height:36px; min-height:36px; padding:0; border-radius:9px;
+            border:1px solid color-mix(in srgb,var(--oneai-line) 55%,transparent);
+            background:var(--palette-panel,color-mix(in srgb,currentColor 6%,transparent));
+            color:color-mix(in srgb,var(--oneai-accent) 78%,var(--palette-fg-subtle,currentColor));
+            display:grid; place-items:center;
+            transition:background .14s ease,border-color .14s ease,box-shadow .14s ease,color .14s ease; }
+        .rail-project svg { width:16px!important; height:16px!important; display:block; flex:none; }
+        .rail-project:hover:not(:disabled) {
+            background:var(--palette-hover,color-mix(in srgb,currentColor 8%,transparent));
+            border-color:var(--palette-line-strong,var(--oneai-line));
+            color:var(--oneai-accent);
+        }
+        .rail-project.has-active {
+            background:color-mix(in srgb,var(--oneai-accent) 20%,var(--oneai-surface));
+            border-color:color-mix(in srgb,var(--oneai-accent) 52%,var(--oneai-line));
+            box-shadow:0 2px 8px -2px color-mix(in srgb,var(--oneai-accent) 24%,transparent),
+                inset 0 1px 0 color-mix(in srgb,var(--oneai-accent) 24%,transparent);
+            color:var(--oneai-accent);
+        }
+        .rail-project.has-active:hover:not(:disabled) {
+            background:color-mix(in srgb,var(--oneai-accent) 26%,var(--oneai-surface));
+            border-color:color-mix(in srgb,var(--oneai-accent) 62%,var(--oneai-line));
+        }
+        .rail-dot { position:absolute; right:4px; bottom:4px; width:5.5px; height:5.5px;
+            box-shadow:0 0 0 1.5px var(--oneai-surface); }
 
         /* 卡片主体 + Git 通栏锚点 + 两级统一中性细折线（Git 圆点 -> 模型(CLI) -> 会话） */
         .project-body { position:relative; border-top:1px solid color-mix(in srgb,var(--oneai-line) 65%,transparent); }
@@ -357,11 +425,13 @@ const theme = `
         .add-project:hover { background:color-mix(in srgb,var(--oneai-accent) 23%,var(--oneai-surface)); }
         .folder-settings { flex:none; width:32px; padding:0; background:var(--palette-control,transparent); }
         .folder-error { padding:0 10px 5px; font-size:var(--oneai-size-caption) }
-        .rail footer { height:auto; flex-direction:column; gap:5px; padding:6px 4px }
-        .rail footer button { width:34px; height:34px; min-height:34px; border-radius:8px; padding:0; }
-        .rail .tree { padding:6px 4px }
-        .rail .project { border:0; background:transparent; border-radius:0; overflow:visible; margin-bottom:6px; }
+        .rail footer { height:auto; flex-direction:column; gap:6px; padding:8px 6px }
+        .rail footer button { width:36px; height:36px; min-height:36px; border-radius:9px; padding:0; }
+        .rail .tree { padding:8px 6px; display:flex; flex-direction:column; align-items:center; gap:6px; }
+        .rail .project { border:0; background:transparent; border-radius:0; overflow:visible; margin-bottom:0; box-shadow:none; }
+        .rail .project:hover:not(.active-project):not(.running-project):not(.confirm-project) { border-color:transparent; background:transparent; }
         .rail .project-head { justify-content:center; padding:0; }
+        .rail .project-head:hover,.rail .project-head:focus-within { background:transparent; }
         .resize { position:absolute; inset:0 -3px 0 auto; width:6px; z-index:2; cursor:col-resize; touch-action:none }
 
         /* 二级弹窗与圆角菜单 */
@@ -541,7 +611,7 @@ const theme = `
         .error { margin:0; overflow-wrap:anywhere }
     `],
     template: `
-        <section class="panel" [class.rail]="small" [class.standalone]="standalone" [style.width.px]="small ? 48 : width">
+        <section class="panel" [class.rail]="small" [class.standalone]="standalone" [style.width.px]="small ? 52 : width">
             <header>
                 <div class="fused-header">
                     <button *ngIf="!standalone" type="button" class="sidebar-toggle" [attr.aria-expanded]="!small" [title]="small ? i18n.text('展开侧栏', 'Expand sidebar') : i18n.text('折叠侧栏', 'Collapse sidebar')" [attr.aria-label]="small ? i18n.text('展开侧栏', 'Expand sidebar') : i18n.text('折叠侧栏', 'Collapse sidebar')" (click)="workspace.collapsed = !small">
@@ -595,8 +665,14 @@ const theme = `
                             (click)="togglePin($event, project)">
                             <i class="fas fa-thumbtack" aria-hidden="true"></i>
                         </button>
-                        <button type="button" *ngIf="small" class="rail-project" [title]="project.name" [attr.aria-label]="project.name + i18n.text(' 项目操作', ' project actions')"
-                            aria-haspopup="true" (click)="openActions($event, project)"><i class="fas fa-folder" aria-hidden="true"></i></button>
+                        <button type="button" *ngIf="small" class="rail-project" [class.has-active]="isActiveProject(project)"
+                            [title]="project.name + ' · ' + environment(project)"
+                            [attr.aria-label]="project.name + i18n.text(' 项目操作', ' project actions')"
+                            [attr.aria-current]="isActiveProject(project) ? 'true' : null"
+                            aria-haspopup="true" (click)="openActions($event, project)">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                            <span *ngIf="railStatus(project) as st" class="dot rail-dot" [ngClass]="st" aria-hidden="true"></span>
+                        </button>
                     </div>
                     <div class="project-body" *ngIf="!small && !isProjectFolded(project, projectIndex)">
                         <div class="project-run-layer" aria-hidden="true"></div>
@@ -1519,6 +1595,16 @@ export class ProjectsComponent implements OnInit, AfterViewInit, OnDestroy {
 
     isConfirmProject(project: Project): boolean {
         return this.workspace.tasksFor(project).some(task => statusDisplay(task) === 'confirm');
+    }
+
+    railStatus(project: Project): string {
+        const states = this.workspace.tasksFor(project).map(task => statusDisplay(task));
+        if (states.includes('confirm')) return 'confirm';
+        if (states.includes('working') || states.includes('running')) return 'running';
+        if (states.includes('failed') || states.includes('error')) return 'error';
+        if (states.includes('dormant') || states.includes('starting')) return 'waiting';
+        if (states.includes('ready') || states.includes('online')) return 'ready';
+        return '';
     }
 
     gitStatusFor(project: Project): GitStatus | undefined {
